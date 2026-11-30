@@ -14,7 +14,9 @@ describe("dynamic-config.hold-fields", () => {
   function createConfig(key = createDynamicConfigTestKey()) {
     return new DynamicConfig({
       key,
-      staleTtlSeconds: 1,
+      // Long enough that the background timer never refreshes during a test;
+      // forceRefresh() bypasses the stale check instead.
+      staleTtlSeconds: 60,
       fieldTypes: { batch_size: "number", label: "string" },
       defaultFields: { batch_size: 10, label: "default" },
     });
@@ -118,6 +120,7 @@ describe("dynamic-config.hold-fields", () => {
     await config.waitForInitialization();
 
     expect(() => config.holdFields(["batch_size", "missing"])).toThrow("Unknown field: missing");
+    expect(() => config.holdFields(["batch_size", "toString"])).toThrow("Unknown field: toString");
 
     config.fields.set("batch_size", 99);
     await forceRefresh(config);
