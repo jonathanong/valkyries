@@ -41,7 +41,7 @@ export async function applyFieldsFromMap({
   fields: Map<string, DynamicConfigField>;
   fieldsMap: Record<string, { field: unknown; value: unknown }>;
   fieldsConfig: { name: string; type: DynamicConfigFieldType; defaultValue: DynamicConfigField }[];
-  skipFieldNames?: ReadonlySet<string>;
+  skipFieldNames?: { has(name: string): boolean };
 }): Promise<void> {
   let parsedCount = 0;
 

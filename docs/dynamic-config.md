@@ -113,6 +113,26 @@ config.refresh(): Promise<void>
 
 Refreshes local fields from Valkey when the stale TTL has elapsed. Concurrent refreshes are coalesced by an optimistic timestamp update.
 
+## `holdFields(names)`
+
+```ts
+config.holdFields(names: readonly string[]): () => void
+```
+
+Stops refresh, initialization, and pub/sub messages from changing the named fields in local state, and returns a function that removes the hold. It is meant for tests that override fields locally:
+
+```ts
+const release = config.holdFields(["batch_size"]);
+config.fields.set("batch_size", 1);
+try {
+  // refreshes and updates published by other instances leave batch_size at 1
+} finally {
+  release();
+}
+```
+
+Holds stack: a field stays held until every hold on it is released. Calling the same release function again does nothing. Releasing does not restore a value; the next refresh applies the stored value, or the default when none is stored. Throws for unknown field names, in which case no field is held. `setField` and `setFields` still update held fields.
+
 ## `subscribe()`
 
 ```ts
