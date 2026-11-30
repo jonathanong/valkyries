@@ -235,8 +235,10 @@ export class DynamicConfig {
     const type = this.fieldTypes[fieldName];
     if (!type) return;
 
-    if (this.heldFieldCounts.has(fieldName)) return;
+    // Record the update even when held, so a refresh in flight does not write back an
+    // older stored value if the hold is released before it applies.
     this.refreshUpdatedFields?.add(fieldName);
+    if (this.heldFieldCounts.has(fieldName)) return;
     const value = parseField(type, msg.message.toString());
     this.fields.set(fieldName, value);
   }

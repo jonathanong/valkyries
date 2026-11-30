@@ -82,6 +82,41 @@ describe("dynamic-config.hold-fields", () => {
     release();
   });
 
+  it("does not let a refresh in flight overwrite a value published during the hold", async () => {
+    const key = createDynamicConfigTestKey();
+    const config = createConfig(key);
+    await config.waitForInitialization();
+    const internals = config as unknown as {
+      getFieldsMap: () => Promise<Record<string, { field: unknown; value: unknown }>>;
+      handlePubSubMessage: (msg: { channel: string; message: string }) => void;
+    };
+
+    const release = config.holdFields(["label"]);
+    config.fields.set("label", "override");
+    const originalGetFieldsMap = internals.getFieldsMap;
+    // Between the refresh's read and its apply: another instance stores and publishes a newer
+    // value, then the test releases the hold.
+    internals.getFieldsMap = async () => {
+      const fieldsMap = await originalGetFieldsMap.call(config);
+      await dynamicConfigValkeyClient.hset(`dynamic-config:${key}`, { label: "published" });
+      internals.handlePubSubMessage({
+        channel: `dynamic-config:${key}:label`,
+        message: "published",
+      });
+      release();
+      return fieldsMap;
+    };
+
+    await forceRefresh(config);
+
+    // The refresh read "default" before the publish, so it must not apply that stale value.
+    expect(config.getFields().label).toBe("override");
+
+    internals.getFieldsMap = originalGetFieldsMap;
+    await forceRefresh(config);
+    expect(config.getFields().label).toBe("published");
+  });
+
   it("stacks holds until every hold is released", async () => {
     const key = createDynamicConfigTestKey();
     const config = createConfig(key);
