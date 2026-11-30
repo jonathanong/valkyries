@@ -119,7 +119,7 @@ Refreshes local fields from Valkey when the stale TTL has elapsed. Concurrent re
 config.holdFields(names: readonly string[]): () => void
 ```
 
-Stops refresh, initialization, and pub/sub messages from changing the named fields in local state, and returns a function that removes the hold. It is meant for tests that override fields locally:
+Preserves existing local overrides across refresh, initialization, and pub/sub messages, and returns a function that removes the hold. A held field without an existing local value still receives its stored value or default during initialization. It is meant for tests that override fields locally:
 
 ```ts
 const release = config.holdFields(["batch_size"]);
