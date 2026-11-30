@@ -66,6 +66,7 @@ export class DynamicConfig {
   private isRefreshing: boolean = false;
   private refreshUpdatedFields: Set<string> | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly heldFieldCounts = new Map<string, number>();
   private readonly messageHandler = (msg: PubSubMsg) => this.handlePubSubMessage(msg);
 
   constructor(options: DynamicConfigOptions) {
@@ -125,8 +126,12 @@ export class DynamicConfig {
     });
 
     // Keep identity stable for callers that captured `fields` by reference.
-    this.fields.clear();
+    // Held fields keep a value the caller already set.
+    for (const name of this.fields.keys()) {
+      if (!this.heldFieldCounts.has(name)) this.fields.delete(name);
+    }
     for (const [name, value] of toApply) {
+      if (this.heldFieldCounts.has(name) && this.fields.has(name)) continue;
       this.fields.set(name, value);
     }
 
@@ -162,14 +167,48 @@ export class DynamicConfig {
 
   private async applyFieldsFromMap(
     fieldsMap: Record<string, { field: unknown; value: unknown }>,
-    skipFieldNames: Set<string> = new Set(),
+    skipFieldNames: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     await applyFieldsFromMap({
       fields: this.fields,
       fieldsMap,
       fieldsConfig: this.fieldsConfig,
-      skipFieldNames,
+      skipFieldNames: {
+        has: (name) => skipFieldNames.has(name) || this.heldFieldCounts.has(name),
+      },
     });
+  }
+
+  /**
+   * Stops refresh, initialization and pub/sub messages from changing the named fields
+   * until the returned function is called. Holds stack per field. Releasing a hold
+   * does not restore any value; the next refresh applies the stored or default value.
+   * Intended for tests that override fields locally.
+   */
+  holdFields(names: readonly string[]): () => void {
+    for (const name of names) {
+      if (!Object.hasOwn(this.fieldTypes, name)) {
+        throw new Error(`Unknown field: ${name}`);
+      }
+    }
+    const held = [...names];
+    for (const name of held) {
+      this.heldFieldCounts.set(name, (this.heldFieldCounts.get(name) ?? 0) + 1);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      for (const name of held) {
+        // Every name in `held` was counted above and is released at most once.
+        const remaining = (this.heldFieldCounts.get(name) as number) - 1;
+        if (remaining === 0) {
+          this.heldFieldCounts.delete(name);
+        } else {
+          this.heldFieldCounts.set(name, remaining);
+        }
+      }
+    };
   }
 
   async subscribe(): Promise<void> {
@@ -196,7 +235,10 @@ export class DynamicConfig {
     const type = this.fieldTypes[fieldName];
     if (!type) return;
 
+    // Record the update even when held, so a refresh in flight does not write back an
+    // older stored value if the hold is released before it applies.
     this.refreshUpdatedFields?.add(fieldName);
+    if (this.heldFieldCounts.has(fieldName)) return;
     const value = parseField(type, msg.message.toString());
     this.fields.set(fieldName, value);
   }
