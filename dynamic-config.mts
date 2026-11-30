@@ -187,7 +187,7 @@ export class DynamicConfig {
    */
   holdFields(names: readonly string[]): () => void {
     for (const name of names) {
-      if (!this.fieldTypes[name]) {
+      if (!Object.hasOwn(this.fieldTypes, name)) {
         throw new Error(`Unknown field: ${name}`);
       }
     }
