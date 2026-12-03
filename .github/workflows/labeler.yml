@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository # fork PRs get a read-only token on pull_request
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
