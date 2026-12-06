@@ -134,8 +134,6 @@ describe("RateLimiter.saturation-retry", () => {
     // addAndCheckWindows returns [count, limited_flag, ...write_flags]
     // [1, 0, 1] = count=1, not limited, wrote=true
     const { client, callCount } = makeTransientSaturationClient(2, [1, 0, 1]);
-    const { client: client2 } = makeTransientSaturationClient(0, [1, 0, 1]);
-    void client2;
 
     const promise = RateLimiter.addAndCheckWindows(
       [
