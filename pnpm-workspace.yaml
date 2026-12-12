@@ -1,3 +1,7 @@
 allowBuilds:
   esbuild: true
   protobufjs: true
+
+overrides:
+  # Fix dev-only security alerts. Remove once github-actionlint requires adm-zip >=0.6.1.
+  adm-zip@<0.6.1: ^0.6.1
