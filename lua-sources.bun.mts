@@ -9,6 +9,7 @@ import bloomFilterReserve from "./scripts/bloom-filter-reserve.lua" with { type:
 import cacheDeleteWithInvalidation from "./scripts/cache-delete-with-invalidation.lua" with { type: "text" };
 import cacheSetIfNotInvalidated from "./scripts/cache-set-if-not-invalidated.lua" with { type: "text" };
 import dynamicConfigSetFields from "./scripts/dynamic-config-set-fields.lua" with { type: "text" };
+import dynamicConfigSetFieldsIfUnchanged from "./scripts/dynamic-config-set-fields-if-unchanged.lua" with { type: "text" };
 import getValueWithTtl from "./scripts/get-value-with-ttl.lua" with { type: "text" };
 import getValuesWithTtl from "./scripts/get-values-with-ttl.lua" with { type: "text" };
 import idempotencyKeyCompleteIfCurrent from "./scripts/idempotency-key-complete-if-current.lua" with { type: "text" };
@@ -33,6 +34,7 @@ export const luaSources: Readonly<Record<string, string>> = {
   "cache-delete-with-invalidation.lua": cacheDeleteWithInvalidation,
   "cache-set-if-not-invalidated.lua": cacheSetIfNotInvalidated,
   "dynamic-config-set-fields.lua": dynamicConfigSetFields,
+  "dynamic-config-set-fields-if-unchanged.lua": dynamicConfigSetFieldsIfUnchanged,
   "get-value-with-ttl.lua": getValueWithTtl,
   "get-values-with-ttl.lua": getValuesWithTtl,
   "idempotency-key-complete-if-current.lua": idempotencyKeyCompleteIfCurrent,

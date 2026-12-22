@@ -105,6 +105,31 @@ config.setFields(fields: Record<string, string | number | boolean>): Promise<voi
 
 Writes multiple fields and publishes updates atomically. Local state is updated only after the Valkey write succeeds.
 
+## `setFieldsIfUnchanged(expected, fields)`
+
+Use the values from the start of an edit to prevent a stale save from overwriting a newer one.
+
+```ts
+const result = await flags.setFieldsIfUnchanged(
+  { enabled: false, sampleRate: 0 },
+  { sampleRate: 0.25 },
+);
+if (!result.applied) {
+  console.log("Config changed during editing", result.current);
+}
+```
+
+Each attempt checks every field in `expected` and performs any writes in one atomic Lua script. Include every field whose value the edit depends on, even if you only write a subset. A missing field compares as its default. Both arguments must contain at least one field and use the same validation, coercion and encoding as `setFields()`. Numbers and booleans compare by value (for example, stored `1.0` matches the number `1`). Strings compare exactly.
+
+- On a match, the script writes and publishes each entry in `fields` atomically. The method updates local fields and returns `{ applied: true }`.
+- On a conflict, it writes and publishes nothing and leaves local fields alone. It returns `{ applied: false, current }`, where `current` contains the parsed values of **all** expected fields at comparison time.
+
+The first attempt compares the usual encoded strings. On a mismatch, TypeScript parses the returned snapshot using the same parser as reads. Invalid stored values throw. If only the encoding differs or a missing field matches its default, the next attempt checks the exact raw snapshot, including which fields were missing. After three unsuccessful attempts the method returns a conflict with the last snapshot, even if the parsed values still match. This bounds retries when another writer keeps changing the representation.
+
+An uncontended match takes one round trip when every expected field is present and its stored encoding matches exactly. An equivalent encoding or a missing field that matches its default requires a second round trip. If a local update overlaps the write and the local fields disagree with it, the method reads the written fields from the primary before returning. It repeats that read once if another update intervenes. A failed read is reported to the Valkey error handler. If the read fails or both reads overlap changes, the cache keeps intervening local edits that differ from both the starting snapshot and the expected value. Otherwise it uses the last primary snapshot or the committed write. Without a stable read, a delayed notification can be indistinguishable from a newer edit, especially when a value changes back to its starting value. Subsequent messages and periodic refresh reconcile it. The returned `applied` flag describes the atomic write.
+
+Use `setField()` or `setFields()` for unconditional writes.
+
 ## `refresh()`
 
 ```ts

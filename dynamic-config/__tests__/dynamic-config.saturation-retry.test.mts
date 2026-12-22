@@ -237,4 +237,142 @@ describe("DynamicConfig.saturation-retry", () => {
     expect(hgetall).toHaveBeenCalledTimes(3);
     expect(internal.lastRefresh).toBe(0);
   });
+
+  it("keeps a newer successful edit when the earlier script response arrives last", async () => {
+    const first = Promise.withResolvers<number>();
+    const { client } = makeClient({ writes: [1, first.promise, 1, ["second"]] });
+    const config = createDynamicConfig(client);
+
+    await config.waitForInitialization();
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    await config.setFieldsIfUnchanged({ name: "first" }, { name: "second" });
+    first.resolve(1);
+    await expect(pending).resolves.toEqual({ applied: true });
+    expect(config.fields.get("name")).toBe("second");
+  });
+
+  it.each([
+    ["default", "first"],
+    ["second", "second"],
+  ])("reconciles a delayed %s message against the primary", async (message, stored) => {
+    const first = Promise.withResolvers<number>();
+    const { client } = makeClient({ writes: [1, first.promise, [stored]] });
+    const config = createDynamicConfig(client);
+    await config.waitForInitialization();
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
+    handler({ channel: config.key + ":name", message });
+    first.resolve(1);
+    await expect(pending).resolves.toEqual({ applied: true });
+    expect(config.fields.get("name")).toBe(stored);
+  });
+
+  it("uses commit order when saturation delays the first call", async () => {
+    const { client } = makeClient({
+      writes: [1, new Error("Reached maximum inflight requests"), 1, 1, ["last"]],
+    });
+    const config = createDynamicConfig(client, {
+      inflightRetryAttempts: 2,
+      inflightRetryDelayMs: 1,
+    });
+    await config.waitForInitialization();
+    const pending = config.setFieldsIfUnchanged({ name: "middle" }, { name: "last" });
+    await config.setFieldsIfUnchanged({ name: "default" }, { name: "middle" });
+    await vi.advanceTimersByTimeAsync(5);
+    await expect(pending).resolves.toEqual({ applied: true });
+    expect(config.fields.get("name")).toBe("last");
+  });
+
+  it.each([[["second"]], [new Error("Connection closed")]])(
+    "preserves a newer refresh with reconciliation result %s",
+    async (result) => {
+      const first = Promise.withResolvers<number>();
+      const { client } = makeClient({
+        reads: [[], [{ field: "name", value: "second" }]],
+        writes: [1, first.promise, result],
+      });
+      const config = createDynamicConfig(client);
+      await config.waitForInitialization();
+      const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+      vi.setSystemTime(Date.now() + 61000);
+      await config.refresh();
+      expect(config.fields.get("name")).toBe("second");
+      first.resolve(1);
+      await pending;
+      expect(config.fields.get("name")).toBe("second");
+    },
+  );
+
+  it("reads again if a message overlaps reconciliation", async () => {
+    const read = Promise.withResolvers<string[]>();
+    const { client, invokeScript } = makeClient({ writes: [1, 1, read.promise, ["newest"]] });
+    const config = createDynamicConfig(client);
+    await config.waitForInitialization();
+    const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    handler({ channel: config.key + ":name", message: "default" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeScript).toHaveBeenLastCalledWith(expect.anything(), {
+      keys: [config.key],
+      args: ["read", "name"],
+    });
+    handler({ channel: config.key + ":name", message: "newest" });
+    read.resolve(["first"]);
+    await pending;
+    expect(config.fields.get("name")).toBe("newest");
+  });
+
+  it("preserves a message that arrives during the final reconciliation read", async () => {
+    const first = Promise.withResolvers<string[]>();
+    const second = Promise.withResolvers<string[]>();
+    const { client, invokeScript } = makeClient({ writes: [1, 1, first.promise, second.promise] });
+    const config = createDynamicConfig(client);
+    await config.waitForInitialization();
+    const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    handler({ channel: config.key + ":name", message: "default" });
+    await vi.advanceTimersByTimeAsync(0);
+    handler({ channel: config.key + ":name", message: "second" });
+    first.resolve(["first"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeScript).toHaveBeenCalledTimes(4);
+    handler({ channel: config.key + ":name", message: "third" });
+    second.resolve(["second"]);
+    await pending;
+    expect(config.fields.get("name")).toBe("third");
+  });
+
+  it("keeps a committed result when the reconciliation read fails", async () => {
+    const { client } = makeClient({ writes: [1, 1, new Error("Connection closed")] });
+    const config = createDynamicConfig(client);
+    await config.waitForInitialization();
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    clients.addPubSubMessageHandler.mock.calls[0][0]({
+      channel: config.key + ":name",
+      message: "default",
+    });
+    await expect(pending).resolves.toEqual({ applied: true });
+    expect(config.fields.get("name")).toBe("first");
+  });
+
+  it("bounds encoding retries and returns the last snapshot without applying locally", async () => {
+    const { client, invokeScript } = makeClient({ writes: [1, ["1.0"], [null], ["1e0"]] });
+    const config = new DynamicConfig({
+      key: crypto.randomUUID(),
+      client,
+      fieldTypes: { count: "number" },
+      defaultFields: { count: 1 },
+    });
+    await config.waitForInitialization();
+    await expect(config.setFieldsIfUnchanged({ count: 1 }, { count: 2 })).resolves.toEqual({
+      applied: false,
+      current: { count: 1 },
+    });
+    expect(invokeScript.mock.calls.slice(1).map((call) => call[1].args)).toEqual([
+      ["1", "count", "1", "1", "count", "2"],
+      ["1", "count", "1", "1.0", "count", "2"],
+      ["1", "count", "0", "", "count", "2"],
+    ]);
+    expect(config.getFields()).toEqual({ count: 1 });
+  });
 });

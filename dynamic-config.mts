@@ -12,7 +12,9 @@ import {
   applyFieldsFromMap,
   buildMissingDefaultWrites,
   getDynamicConfigFieldsMap,
+  readCommittedFields,
   writeDynamicConfigFields,
+  writeDynamicConfigFieldsIfUnchanged,
 } from "./dynamic-config/storage.mts";
 import {
   parseField,
@@ -66,6 +68,7 @@ export class DynamicConfig {
   private isRefreshing: boolean = false;
   private refreshUpdatedFields: Set<string> | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private localChange = Symbol();
   private readonly heldFieldCounts = new Map<string, number>();
   private readonly messageHandler = (msg: PubSubMsg) => this.handlePubSubMessage(msg);
 
@@ -240,6 +243,7 @@ export class DynamicConfig {
     this.refreshUpdatedFields?.add(fieldName);
     if (this.heldFieldCounts.has(fieldName)) return;
     const value = parseField(type, msg.message.toString());
+    this.localChange = Symbol();
     this.fields.set(fieldName, value);
   }
 
@@ -276,6 +280,7 @@ export class DynamicConfig {
     try {
       const fieldsMap = await this.getFieldsMap();
       await this.applyFieldsFromMap(fieldsMap, refreshUpdatedFields);
+      this.localChange = Symbol();
     } catch (err) {
       /* v8 ignore next -- transient Valkey failures are environment-dependent. */
       this.lastRefresh = 0; // Reset so the next interval can retry after a transient failure
@@ -297,9 +302,7 @@ export class DynamicConfig {
     return result;
   }
 
-  // set the fields in valkey and publish change events atomically via Lua script,
-  // then apply local state only after a successful write
-  async setFields(fields: Record<string, DynamicConfigField>): Promise<void> {
+  private prepareFields(fields: Record<string, DynamicConfigField>) {
     const toApplyNames: string[] = [];
     const toApplyValues: DynamicConfigField[] = [];
     const args: string[] = [];
@@ -321,6 +324,13 @@ export class DynamicConfig {
       args.push(name, stringifyField(type, processedValue));
     }
 
+    return { toApplyNames, toApplyValues, args };
+  }
+
+  // set the fields in valkey and publish change events atomically via Lua script,
+  // then apply local state only after a successful write
+  async setFields(fields: Record<string, DynamicConfigField>): Promise<void> {
+    const { toApplyNames, toApplyValues, args } = this.prepareFields(fields);
     await writeDynamicConfigFields({
       key: this.key,
       args,
@@ -329,8 +339,75 @@ export class DynamicConfig {
     });
 
     for (let i = 0; i < toApplyNames.length; i += 1) {
+      this.localChange = Symbol();
       this.fields.set(toApplyNames[i], toApplyValues[i]);
     }
+  }
+
+  async setFieldsIfUnchanged(
+    expected: Record<string, DynamicConfigField>,
+    fields: Record<string, DynamicConfigField>,
+  ): Promise<{ applied: true } | { applied: false; current: Record<string, DynamicConfigField> }> {
+    const checks = this.prepareFields(expected);
+    const writes = this.prepareFields(fields);
+    const options = {
+      key: this.key,
+      fieldTypes: this.fieldTypes,
+      defaults: this.defaultFields,
+      client: this.client,
+      retryOptions: this.inflightRetryOptions,
+    };
+    // Detect interference only. Local arrival order says nothing about commit order.
+    const names = writes.toApplyNames;
+    const initial = names.map((name) => this.fields.get(name));
+    let before = this.localChange;
+    const current = await writeDynamicConfigFieldsIfUnchanged(
+      options,
+      checks.toApplyNames,
+      checks.toApplyValues,
+      writes.args,
+    );
+    if (current) return { applied: false, current };
+
+    let values = writes.toApplyValues;
+    if (
+      before !== this.localChange &&
+      names.some((name, i) => this.fields.get(name) !== values[i])
+    ) {
+      let stable = false;
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          before = this.localChange;
+          values = await readCommittedFields(options, names);
+          if (before === this.localChange) {
+            stable = true;
+            break;
+          }
+        }
+      } catch (error) {
+        // The script already committed. A read failure cannot undo it.
+        handleValkeyError(error);
+      }
+      if (!stable) {
+        // With no uninterrupted read, preserve intervening edits but never
+        // restore the expected value that the script just replaced.
+        const previous = new Map(
+          checks.toApplyNames.map((name, i) => [name, checks.toApplyValues[i]]),
+        );
+        values = names.map((name, i) => {
+          const local = this.fields.get(name);
+          return local !== undefined && local !== initial[i] && local !== previous.get(name)
+            ? local
+            : values[i];
+        });
+      }
+    }
+    this.localChange = Symbol();
+    for (const [i, name] of names.entries()) {
+      this.refreshUpdatedFields?.add(name);
+      this.fields.set(name, values[i]);
+    }
+    return { applied: true };
   }
 
   setField(name: string, value: DynamicConfigField): Promise<void> {
