@@ -105,6 +105,27 @@ config.setFields(fields: Record<string, string | number | boolean>): Promise<voi
 
 Writes multiple fields and publishes updates atomically. Local state is updated only after the Valkey write succeeds.
 
+## `setFieldsIfUnchanged(expected, fields)`
+
+Use the values from the start of an edit to prevent a stale save from overwriting a newer one.
+
+```ts
+const result = await flags.setFieldsIfUnchanged(
+  { enabled: false, sampleRate: 0 },
+  { sampleRate: 0.25 },
+);
+if (!result.applied) {
+  console.log("Config changed during editing", result.current);
+}
+```
+
+One Lua script checks every field in `expected` against the Valkey hash. Include every field whose value the edit depends on, even if you only write a subset. A missing field compares as its default. Both arguments must contain at least one field and use the same validation, coercion and encoding as `setFields()`. Numbers and booleans compare by value (for example, stored `1.0` matches the number `1`). Strings compare exactly.
+
+- On a match, the script writes and publishes each entry in `fields` atomically. The method updates local fields and returns `{ applied: true }`.
+- On a conflict, it writes and publishes nothing and leaves local fields alone. It returns `{ applied: false, current }`, where `current` contains the parsed values of **all** expected fields at comparison time.
+
+Use `setField()` or `setFields()` for unconditional writes.
+
 ## `refresh()`
 
 ```ts

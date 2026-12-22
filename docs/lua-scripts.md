@@ -46,6 +46,7 @@ Bloom filter scripts:
 Dynamic config scripts:
 
 - `dynamic-config-set-fields.lua`
+- `dynamic-config-set-fields-if-unchanged.lua`
 
 Idempotency key scripts:
 

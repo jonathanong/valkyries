@@ -13,6 +13,7 @@ import {
   buildMissingDefaultWrites,
   getDynamicConfigFieldsMap,
   writeDynamicConfigFields,
+  writeDynamicConfigFieldsIfUnchanged,
 } from "./dynamic-config/storage.mts";
 import {
   parseField,
@@ -297,9 +298,7 @@ export class DynamicConfig {
     return result;
   }
 
-  // set the fields in valkey and publish change events atomically via Lua script,
-  // then apply local state only after a successful write
-  async setFields(fields: Record<string, DynamicConfigField>): Promise<void> {
+  private prepareFields(fields: Record<string, DynamicConfigField>) {
     const toApplyNames: string[] = [];
     const toApplyValues: DynamicConfigField[] = [];
     const args: string[] = [];
@@ -321,6 +320,13 @@ export class DynamicConfig {
       args.push(name, stringifyField(type, processedValue));
     }
 
+    return { toApplyNames, toApplyValues, args };
+  }
+
+  // set the fields in valkey and publish change events atomically via Lua script,
+  // then apply local state only after a successful write
+  async setFields(fields: Record<string, DynamicConfigField>): Promise<void> {
+    const { toApplyNames, toApplyValues, args } = this.prepareFields(fields);
     await writeDynamicConfigFields({
       key: this.key,
       args,
@@ -331,6 +337,28 @@ export class DynamicConfig {
     for (let i = 0; i < toApplyNames.length; i += 1) {
       this.fields.set(toApplyNames[i], toApplyValues[i]);
     }
+  }
+
+  async setFieldsIfUnchanged(
+    expected: Record<string, DynamicConfigField>,
+    fields: Record<string, DynamicConfigField>,
+  ): Promise<{ applied: true } | { applied: false; current: Record<string, DynamicConfigField> }> {
+    const checks = this.prepareFields(expected);
+    const writes = this.prepareFields(fields);
+    const current = await writeDynamicConfigFieldsIfUnchanged({
+      key: this.key,
+      expected: checks.args,
+      writes: writes.args,
+      fieldTypes: this.fieldTypes,
+      defaults: this.defaultFields,
+      client: this.client,
+      retryOptions: this.inflightRetryOptions,
+    });
+    if (current) return { applied: false, current };
+    for (const [i, name] of writes.toApplyNames.entries()) {
+      this.fields.set(name, writes.toApplyValues[i]);
+    }
+    return { applied: true };
   }
 
   setField(name: string, value: DynamicConfigField): Promise<void> {

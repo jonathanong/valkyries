@@ -125,3 +125,50 @@ function stringifyValkeyField(value: unknown): string {
 function isFieldEntry(entry: unknown): entry is { field: unknown; value: unknown } {
   return !!entry && typeof entry === "object" && "field" in entry && "value" in entry;
 }
+
+const conditionalWriteScript = registerScript(
+  loadPackageScript("dynamic-config-set-fields-if-unchanged.lua"),
+);
+
+export async function writeDynamicConfigFieldsIfUnchanged({
+  key,
+  expected,
+  writes,
+  fieldTypes,
+  defaults,
+  client,
+  retryOptions,
+}: {
+  key: string;
+  expected: string[];
+  writes: string[];
+  fieldTypes: Record<string, DynamicConfigFieldType>;
+  defaults: Record<string, DynamicConfigField>;
+  client: GlideClient;
+  retryOptions: DynamicConfigInflightRetryOptions;
+}): Promise<Record<string, DynamicConfigField> | null> {
+  if (!expected.length) throw new Error("expected must not be empty");
+  if (!writes.length) throw new Error("fields must not be empty");
+
+  const checks = [String(expected.length / 2)];
+  for (let i = 0; i < expected.length; i += 2) {
+    const name = expected[i];
+    const type = fieldTypes[name];
+    checks.push(name, type, expected[i + 1], stringifyField(type, defaults[name]));
+  }
+  const args = checks.concat(writes);
+  const result = await retrySaturationError(
+    () => client.invokeScript(conditionalWriteScript, { keys: [key], args }),
+    retryOptions,
+  );
+  if (result === 1 || result === 1n) return null;
+  if (!Array.isArray(result) || result.length !== expected.length / 2) {
+    throw new Error("Unexpected conditional config write result");
+  }
+  return Object.fromEntries(
+    result.map((value, i) => {
+      const name = expected[i * 2];
+      return [name, parseField(fieldTypes[name], stringifyValkeyField(value))];
+    }),
+  );
+}
