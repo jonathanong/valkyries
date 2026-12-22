@@ -130,45 +130,72 @@ const conditionalWriteScript = registerScript(
   loadPackageScript("dynamic-config-set-fields-if-unchanged.lua"),
 );
 
-export async function writeDynamicConfigFieldsIfUnchanged({
-  key,
-  expected,
-  writes,
-  fieldTypes,
-  defaults,
-  client,
-  retryOptions,
-}: {
+type ConditionalConfigOptions = {
   key: string;
-  expected: string[];
-  writes: string[];
   fieldTypes: Record<string, DynamicConfigFieldType>;
   defaults: Record<string, DynamicConfigField>;
   client: GlideClient;
   retryOptions: DynamicConfigInflightRetryOptions;
-}): Promise<Record<string, DynamicConfigField> | null> {
-  if (!expected.length) throw new Error("expected must not be empty");
-  if (!writes.length) throw new Error("fields must not be empty");
+};
 
-  const checks = [String(expected.length / 2)];
-  for (let i = 0; i < expected.length; i += 2) {
-    const name = expected[i];
-    const type = fieldTypes[name];
-    checks.push(name, type, expected[i + 1], stringifyField(type, defaults[name]));
-  }
-  const args = checks.concat(writes);
-  const result = await retrySaturationError(
+function invokeConditionalScript(
+  { key, client, retryOptions }: ConditionalConfigOptions,
+  args: string[],
+) {
+  return retrySaturationError(
     () => client.invokeScript(conditionalWriteScript, { keys: [key], args }),
     retryOptions,
   );
-  if (result === 1 || result === 1n) return null;
-  if (!Array.isArray(result) || result.length !== expected.length / 2) {
-    throw new Error("Unexpected conditional config write result");
+}
+
+function decodeSnapshot(
+  result: unknown,
+  names: string[],
+  { fieldTypes, defaults }: ConditionalConfigOptions,
+) {
+  if (!Array.isArray(result) || result.length !== names.length) {
+    throw new Error("Unexpected conditional config snapshot");
   }
-  return Object.fromEntries(
-    result.map((value, i) => {
-      const name = expected[i * 2];
-      return [name, parseField(fieldTypes[name], stringifyValkeyField(value))];
-    }),
+  const raw = result.map((value: unknown) => (value === null ? null : stringifyValkeyField(value)));
+  const values = names.map((name, i) => {
+    const value = raw[i];
+    return value === null ? defaults[name] : parseField(fieldTypes[name], value);
+  });
+  return { raw, values };
+}
+
+export async function readCommittedFields(options: ConditionalConfigOptions, names: string[]) {
+  const result = await invokeConditionalScript(options, ["read", ...names]);
+  return decodeSnapshot(result, names, options).values;
+}
+
+export async function writeDynamicConfigFieldsIfUnchanged(
+  options: ConditionalConfigOptions,
+  names: string[],
+  expected: DynamicConfigField[],
+  writes: string[],
+): Promise<Record<string, DynamicConfigField> | null> {
+  if (!names.length) throw new Error("expected must not be empty");
+  if (!writes.length) throw new Error("fields must not be empty");
+
+  let raw: (string | null)[] = names.map((name, i) =>
+    stringifyField(options.fieldTypes[name], expected[i]),
   );
+  const maxAttempts = 3;
+  for (let attempt = 1; ; attempt++) {
+    const checks = [String(names.length)];
+    for (const [i, name] of names.entries()) {
+      checks.push(name, raw[i] === null ? "0" : "1", raw[i] ?? "");
+    }
+    const result = await invokeConditionalScript(options, checks.concat(writes));
+    if (result === 1 || result === 1n) return null;
+
+    const snapshot = decodeSnapshot(result, names, options);
+    if (attempt === maxAttempts || snapshot.values.some((value, i) => value !== expected[i])) {
+      return Object.fromEntries(names.map((name, i) => [name, snapshot.values[i]]));
+    }
+    // Only the encoding differed. Compare exactly what the script observed,
+    // including absence, so an intervening edit cannot be overwritten.
+    raw = snapshot.raw;
+  }
 }

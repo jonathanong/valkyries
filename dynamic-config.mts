@@ -12,6 +12,7 @@ import {
   applyFieldsFromMap,
   buildMissingDefaultWrites,
   getDynamicConfigFieldsMap,
+  readCommittedFields,
   writeDynamicConfigFields,
   writeDynamicConfigFieldsIfUnchanged,
 } from "./dynamic-config/storage.mts";
@@ -67,8 +68,7 @@ export class DynamicConfig {
   private isRefreshing: boolean = false;
   private refreshUpdatedFields: Set<string> | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
-  private updateSequence = 0;
-  private readonly lastUpdate = new Map<string, number>();
+  private localChange = Symbol();
   private readonly heldFieldCounts = new Map<string, number>();
   private readonly messageHandler = (msg: PubSubMsg) => this.handlePubSubMessage(msg);
 
@@ -243,7 +243,7 @@ export class DynamicConfig {
     this.refreshUpdatedFields?.add(fieldName);
     if (this.heldFieldCounts.has(fieldName)) return;
     const value = parseField(type, msg.message.toString());
-    this.lastUpdate.set(fieldName, ++this.updateSequence);
+    this.localChange = Symbol();
     this.fields.set(fieldName, value);
   }
 
@@ -280,6 +280,7 @@ export class DynamicConfig {
     try {
       const fieldsMap = await this.getFieldsMap();
       await this.applyFieldsFromMap(fieldsMap, refreshUpdatedFields);
+      this.localChange = Symbol();
     } catch (err) {
       /* v8 ignore next -- transient Valkey failures are environment-dependent. */
       this.lastRefresh = 0; // Reset so the next interval can retry after a transient failure
@@ -338,7 +339,7 @@ export class DynamicConfig {
     });
 
     for (let i = 0; i < toApplyNames.length; i += 1) {
-      this.lastUpdate.set(toApplyNames[i], ++this.updateSequence);
+      this.localChange = Symbol();
       this.fields.set(toApplyNames[i], toApplyValues[i]);
     }
   }
@@ -349,23 +350,42 @@ export class DynamicConfig {
   ): Promise<{ applied: true } | { applied: false; current: Record<string, DynamicConfigField> }> {
     const checks = this.prepareFields(expected);
     const writes = this.prepareFields(fields);
-    // A newer write or subscription message may arrive while this reply is in flight.
-    const sequence = ++this.updateSequence;
-    const current = await writeDynamicConfigFieldsIfUnchanged({
+    const options = {
       key: this.key,
-      expected: checks.args,
-      writes: writes.args,
       fieldTypes: this.fieldTypes,
       defaults: this.defaultFields,
       client: this.client,
       retryOptions: this.inflightRetryOptions,
-    });
+    };
+    // Detect interference only. Local arrival order says nothing about commit order.
+    let before = this.localChange;
+    const current = await writeDynamicConfigFieldsIfUnchanged(
+      options,
+      checks.toApplyNames,
+      checks.toApplyValues,
+      writes.args,
+    );
     if (current) return { applied: false, current };
-    for (const [i, name] of writes.toApplyNames.entries()) {
-      if ((this.lastUpdate.get(name) ?? 0) > sequence) continue;
-      this.lastUpdate.set(name, sequence);
+
+    const names = writes.toApplyNames;
+    let values = writes.toApplyValues;
+    if (
+      before !== this.localChange &&
+      names.some((name, i) => this.fields.get(name) !== values[i])
+    ) {
+      try {
+        before = this.localChange;
+        values = await readCommittedFields(options, names);
+        if (before !== this.localChange) values = await readCommittedFields(options, names);
+      } catch (error) {
+        // The write already committed. Preserve success even if reconciliation failed.
+        handleValkeyError(error);
+      }
+    }
+    this.localChange = Symbol();
+    for (const [i, name] of names.entries()) {
       this.refreshUpdatedFields?.add(name);
-      this.fields.set(name, writes.toApplyValues[i]);
+      this.fields.set(name, values[i]);
     }
     return { applied: true };
   }

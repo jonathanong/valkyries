@@ -119,10 +119,14 @@ if (!result.applied) {
 }
 ```
 
-One Lua script checks every field in `expected` against the Valkey hash. Include every field whose value the edit depends on, even if you only write a subset. A missing field compares as its default. Both arguments must contain at least one field and use the same validation, coercion and encoding as `setFields()`. Numbers and booleans compare by value (for example, stored `1.0` matches the number `1`). Strings compare exactly.
+Each attempt checks every field in `expected` and performs any writes in one atomic Lua script. Include every field whose value the edit depends on, even if you only write a subset. A missing field compares as its default. Both arguments must contain at least one field and use the same validation, coercion and encoding as `setFields()`. Numbers and booleans compare by value (for example, stored `1.0` matches the number `1`). Strings compare exactly.
 
 - On a match, the script writes and publishes each entry in `fields` atomically. The method updates local fields and returns `{ applied: true }`.
 - On a conflict, it writes and publishes nothing and leaves local fields alone. It returns `{ applied: false, current }`, where `current` contains the parsed values of **all** expected fields at comparison time.
+
+The first attempt compares the usual encoded strings. On a mismatch, TypeScript parses the returned snapshot using the same parser as reads. Invalid stored values throw. If only the encoding differs or a missing field matches its default, the next attempt checks the exact raw snapshot, including which fields were missing. After three unsuccessful attempts the method returns a conflict with the last snapshot, even if the parsed values still match. This bounds retries when another writer keeps changing the representation.
+
+An uncontended match needs one round trip. If a local update overlaps the write and the local fields disagree with it, the method reads the written fields from the primary before returning. It repeats that read once if another update intervenes. A failed read is reported to the Valkey error handler and the last confirmed values are used because the write already committed. The local cache can still lag a concurrent change during the final read or a delayed notification after it. Subsequent messages and periodic refresh reconcile it. The returned `applied` flag describes the atomic write.
 
 Use `setField()` or `setFields()` for unconditional writes.
 

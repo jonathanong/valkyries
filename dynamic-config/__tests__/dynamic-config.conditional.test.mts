@@ -110,3 +110,40 @@ it("rejects empty, unknown and invalid inputs on either side", async () => {
   expect(await client.hget(config.key, "count")).toBe("0");
   expect(config.fields.get("count")).toBe(0);
 });
+
+it.each(["0b1" + "0".repeat(65), "0o4" + "0".repeat(21)])(
+  "compares large %s without integer saturation",
+  async (count) => {
+    const config = await createConfig();
+    await client.hset(config.key, { count });
+    await expect(config.setFieldsIfUnchanged({ count: 2 ** 64 }, { count: 7 })).resolves.toEqual({
+      applied: false,
+      current: { count: 2 ** 65 },
+    });
+    await expect(config.setFieldsIfUnchanged({ count: 2 ** 65 }, { count: 7 })).resolves.toEqual({
+      applied: true,
+    });
+  },
+);
+
+it.each([
+  ["-0x10", -16],
+  ["0x1p2", 4],
+] as const)("rejects invalid stored number %s before writing", async (count, expected) => {
+  const config = await createConfig();
+  await client.hset(config.key, { count });
+  await expect(config.setFieldsIfUnchanged({ count: expected }, { count: 7 })).rejects.toThrow(
+    "Invalid number",
+  );
+  expect(await client.hget(config.key, "count")).toBe(count);
+});
+
+it("distinguishes missing fields from stored empty strings on retry", async () => {
+  const config = await createConfig();
+  await client.hdel(config.key, ["enabled"]);
+  await client.hset(config.key, { label: "", count: "0x10" });
+  await expect(
+    config.setFieldsIfUnchanged({ enabled: false, label: "", count: 16 }, { label: "updated" }),
+  ).resolves.toEqual({ applied: true });
+  expect(await client.hget(config.key, "label")).toBe("updated");
+});
