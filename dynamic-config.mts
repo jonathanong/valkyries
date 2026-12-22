@@ -358,6 +358,8 @@ export class DynamicConfig {
       retryOptions: this.inflightRetryOptions,
     };
     // Detect interference only. Local arrival order says nothing about commit order.
+    const names = writes.toApplyNames;
+    const initial = names.map((name) => this.fields.get(name));
     let before = this.localChange;
     const current = await writeDynamicConfigFieldsIfUnchanged(
       options,
@@ -367,19 +369,37 @@ export class DynamicConfig {
     );
     if (current) return { applied: false, current };
 
-    const names = writes.toApplyNames;
     let values = writes.toApplyValues;
     if (
       before !== this.localChange &&
       names.some((name, i) => this.fields.get(name) !== values[i])
     ) {
+      let stable = false;
       try {
-        before = this.localChange;
-        values = await readCommittedFields(options, names);
-        if (before !== this.localChange) values = await readCommittedFields(options, names);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          before = this.localChange;
+          values = await readCommittedFields(options, names);
+          if (before === this.localChange) {
+            stable = true;
+            break;
+          }
+        }
       } catch (error) {
-        // The write already committed. Preserve success even if reconciliation failed.
+        // The script already committed. A read failure cannot undo it.
         handleValkeyError(error);
+      }
+      if (!stable) {
+        // With no uninterrupted read, preserve intervening edits but never
+        // restore the expected value that the script just replaced.
+        const previous = new Map(
+          checks.toApplyNames.map((name, i) => [name, checks.toApplyValues[i]]),
+        );
+        values = names.map((name, i) => {
+          const local = this.fields.get(name);
+          return local !== undefined && local !== initial[i] && local !== previous.get(name)
+            ? local
+            : values[i];
+        });
       }
     }
     this.localChange = Symbol();

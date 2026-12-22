@@ -283,22 +283,25 @@ describe("DynamicConfig.saturation-retry", () => {
     expect(config.fields.get("name")).toBe("last");
   });
 
-  it("preserves a newer refresh while awaiting the script reply", async () => {
-    const first = Promise.withResolvers<number>();
-    const { client } = makeClient({
-      reads: [[], [{ field: "name", value: "second" }]],
-      writes: [1, first.promise, ["second"]],
-    });
-    const config = createDynamicConfig(client);
-    await config.waitForInitialization();
-    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
-    vi.setSystemTime(Date.now() + 61000);
-    await config.refresh();
-    expect(config.fields.get("name")).toBe("second");
-    first.resolve(1);
-    await pending;
-    expect(config.fields.get("name")).toBe("second");
-  });
+  it.each([[["second"]], [new Error("Connection closed")]])(
+    "preserves a newer refresh with reconciliation result %s",
+    async (result) => {
+      const first = Promise.withResolvers<number>();
+      const { client } = makeClient({
+        reads: [[], [{ field: "name", value: "second" }]],
+        writes: [1, first.promise, result],
+      });
+      const config = createDynamicConfig(client);
+      await config.waitForInitialization();
+      const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+      vi.setSystemTime(Date.now() + 61000);
+      await config.refresh();
+      expect(config.fields.get("name")).toBe("second");
+      first.resolve(1);
+      await pending;
+      expect(config.fields.get("name")).toBe("second");
+    },
+  );
 
   it("reads again if a message overlaps reconciliation", async () => {
     const read = Promise.withResolvers<string[]>();
@@ -317,6 +320,26 @@ describe("DynamicConfig.saturation-retry", () => {
     read.resolve(["first"]);
     await pending;
     expect(config.fields.get("name")).toBe("newest");
+  });
+
+  it("preserves a message that arrives during the final reconciliation read", async () => {
+    const first = Promise.withResolvers<string[]>();
+    const second = Promise.withResolvers<string[]>();
+    const { client, invokeScript } = makeClient({ writes: [1, 1, first.promise, second.promise] });
+    const config = createDynamicConfig(client);
+    await config.waitForInitialization();
+    const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    handler({ channel: config.key + ":name", message: "default" });
+    await vi.advanceTimersByTimeAsync(0);
+    handler({ channel: config.key + ":name", message: "second" });
+    first.resolve(["first"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeScript).toHaveBeenCalledTimes(4);
+    handler({ channel: config.key + ":name", message: "third" });
+    second.resolve(["second"]);
+    await pending;
+    expect(config.fields.get("name")).toBe("third");
   });
 
   it("keeps a committed result when the reconciliation read fails", async () => {
