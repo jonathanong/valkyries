@@ -237,4 +237,30 @@ describe("DynamicConfig.saturation-retry", () => {
     expect(hgetall).toHaveBeenCalledTimes(3);
     expect(internal.lastRefresh).toBe(0);
   });
+
+  it("keeps a newer successful edit when the earlier script response arrives last", async () => {
+    const first = Promise.withResolvers<number>();
+    const { client } = makeClient({ writes: [1, first.promise, 1] });
+    const config = createDynamicConfig(client);
+
+    await config.waitForInitialization();
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    await config.setFieldsIfUnchanged({ name: "first" }, { name: "second" });
+    first.resolve(1);
+    await expect(pending).resolves.toEqual({ applied: true });
+    expect(config.fields.get("name")).toBe("second");
+  });
+
+  it("preserves a subscription update received before the conditional reply", async () => {
+    const first = Promise.withResolvers<number>();
+    const { client } = makeClient({ writes: [1, first.promise] });
+    const config = createDynamicConfig(client);
+    await config.waitForInitialization();
+    const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
+    const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
+    handler({ channel: config.key + ":name", message: "second" });
+    first.resolve(1);
+    await expect(pending).resolves.toEqual({ applied: true });
+    expect(config.fields.get("name")).toBe("second");
+  });
 });

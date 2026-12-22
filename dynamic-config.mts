@@ -67,6 +67,8 @@ export class DynamicConfig {
   private isRefreshing: boolean = false;
   private refreshUpdatedFields: Set<string> | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private updateSequence = 0;
+  private readonly lastUpdate = new Map<string, number>();
   private readonly heldFieldCounts = new Map<string, number>();
   private readonly messageHandler = (msg: PubSubMsg) => this.handlePubSubMessage(msg);
 
@@ -241,6 +243,7 @@ export class DynamicConfig {
     this.refreshUpdatedFields?.add(fieldName);
     if (this.heldFieldCounts.has(fieldName)) return;
     const value = parseField(type, msg.message.toString());
+    this.lastUpdate.set(fieldName, ++this.updateSequence);
     this.fields.set(fieldName, value);
   }
 
@@ -335,6 +338,7 @@ export class DynamicConfig {
     });
 
     for (let i = 0; i < toApplyNames.length; i += 1) {
+      this.lastUpdate.set(toApplyNames[i], ++this.updateSequence);
       this.fields.set(toApplyNames[i], toApplyValues[i]);
     }
   }
@@ -345,6 +349,8 @@ export class DynamicConfig {
   ): Promise<{ applied: true } | { applied: false; current: Record<string, DynamicConfigField> }> {
     const checks = this.prepareFields(expected);
     const writes = this.prepareFields(fields);
+    // A newer write or subscription message may arrive while this reply is in flight.
+    const sequence = ++this.updateSequence;
     const current = await writeDynamicConfigFieldsIfUnchanged({
       key: this.key,
       expected: checks.args,
@@ -356,6 +362,9 @@ export class DynamicConfig {
     });
     if (current) return { applied: false, current };
     for (const [i, name] of writes.toApplyNames.entries()) {
+      if ((this.lastUpdate.get(name) ?? 0) > sequence) continue;
+      this.lastUpdate.set(name, sequence);
+      this.refreshUpdatedFields?.add(name);
       this.fields.set(name, writes.toApplyValues[i]);
     }
     return { applied: true };
