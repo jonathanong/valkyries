@@ -215,6 +215,14 @@ export type DynamicConfigOptions = {
   fieldTypes: Record<string, DynamicConfigFieldType>;
   /** The default field values if not set */
   defaultFields: Record<string, DynamicConfigField>;
+  /**
+   * Loads saved values for fields that Valkey does not have, for example after a flush. Return only
+   * the fields that have a saved value; the others get their default. When it throws, nothing is
+   * written: initialization rejects, and a refresh keeps the local values and runs again later.
+   */
+  loadMissingFields?: (
+    names: readonly string[],
+  ) => Promise<Readonly<Record<string, DynamicConfigField>>>;
   /** Optional Valkey client. Defaults to the package dynamic config client. */
   client?: GlideClient;
   /**

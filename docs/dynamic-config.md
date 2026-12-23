@@ -40,6 +40,9 @@ type DynamicConfigOptions = {
   key: string;
   fieldTypes: Record<string, "string" | "number" | "boolean">;
   defaultFields: Record<string, string | number | boolean>;
+  loadMissingFields?: (
+    names: readonly string[],
+  ) => Promise<Readonly<Record<string, string | number | boolean>>>;
   client?: GlideClient;
   inflightRetryAttempts?: number;
   inflightRetryDelayMs?: number;
@@ -50,6 +53,7 @@ type DynamicConfigOptions = {
 - `key`: logical config name. The hash key is `dynamic-config:${key}`.
 - `fieldTypes`: allowed fields and primitive types.
 - `defaultFields`: default values written when fields are missing.
+- `loadMissingFields`: optional loader for saved values. See [Keeping values outside Valkey](#keeping-values-outside-valkey).
 - `client`: optional `@valkey/valkey-glide` client. Defaults to the package dynamic-config client.
 - `inflightRetryAttempts`: attempts for a locally rejected, inflight-saturated Valkey command. Defaults to `VALKEY_INFLIGHT_RETRY_ATTEMPTS` or `3`.
 - `inflightRetryDelayMs`: minimum backoff between saturation retries. Defaults to `VALKEY_INFLIGHT_RETRY_DELAY_MS` or `1000`; retry delays are jittered up to five times this value.
@@ -59,6 +63,25 @@ Only Glide's local `Reached maximum inflight requests` rejection is retried. Oth
 The constructor starts initialization immediately. Call `waitForInitialization()` before reading fields during startup. An initialization failure is always passed to the Valkey error handler, in every `NODE_ENV`, so it never surfaces as an unhandled rejection; `waitForInitialization()` still rejects with the same error.
 
 Outside `NODE_ENV=test`, constructing multiple `DynamicConfig` instances with the same key throws.
+
+## Keeping values outside Valkey
+
+Valkey can lose its data. By default a config whose hash is gone goes back to `defaultFields`. When the application also saves its values in a database, pass `loadMissingFields` to restore them instead:
+
+```ts
+const flags = new DynamicConfig({
+  key: "feature-flags",
+  fieldTypes: { enabled: "boolean", sampleRate: "number" },
+  defaultFields: { enabled: false, sampleRate: 0 },
+  loadMissingFields: (names) => readSavedFields("feature-flags", names),
+});
+```
+
+- It runs during initialization and refresh, only when Valkey lacks at least one field, and gets the names of those fields.
+- Return only the fields that have a saved value. The others get their default. A value that does not fit its field type throws.
+- A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
+- When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval.
+- It does not detect a value in Valkey that differs from the saved one.
 
 ## Public Properties
 

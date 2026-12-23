@@ -45,6 +45,7 @@ Bloom filter scripts:
 
 Dynamic config scripts:
 
+- `dynamic-config-fill-missing-fields.lua`
 - `dynamic-config-set-fields.lua`
 - `dynamic-config-set-fields-if-unchanged.lua`
 
