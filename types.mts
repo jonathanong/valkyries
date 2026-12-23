@@ -222,7 +222,7 @@ export type DynamicConfigOptions = {
    */
   loadMissingFields?: (
     names: readonly string[],
-  ) => Promise<Readonly<Record<string, DynamicConfigField>>>;
+  ) => Promise<Readonly<Record<string, DynamicConfigField | null>>>;
   /** Optional Valkey client. Defaults to the package dynamic config client. */
   client?: GlideClient;
   /**

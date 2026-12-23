@@ -42,7 +42,7 @@ type DynamicConfigOptions = {
   defaultFields: Record<string, string | number | boolean>;
   loadMissingFields?: (
     names: readonly string[],
-  ) => Promise<Readonly<Record<string, string | number | boolean>>>;
+  ) => Promise<Readonly<Record<string, string | number | boolean | null>>>;
   client?: GlideClient;
   inflightRetryAttempts?: number;
   inflightRetryDelayMs?: number;

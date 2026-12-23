@@ -8,7 +8,7 @@ import {
   createDynamicConfigTestKey,
 } from "./dynamic-config.test-helper.mts";
 
-type Load = (names: readonly string[]) => Promise<Record<string, DynamicConfigField>>;
+type Load = (names: readonly string[]) => Promise<Record<string, DynamicConfigField | null>>;
 
 describe("dynamic-config.load-missing-fields", () => {
   afterEach(closeTestDynamicConfigs);
@@ -44,8 +44,7 @@ describe("dynamic-config.load-missing-fields", () => {
   });
 
   it("uses the default for a saved value of null", async () => {
-    const saved = { enabled: null, limit: null } as unknown as Record<string, DynamicConfigField>;
-    const config = createConfig(async () => saved);
+    const config = createConfig(async () => ({ enabled: null, limit: null }));
     await config.waitForInitialization();
 
     expect(config.getFields()).toEqual({ enabled: false, limit: 1 });
