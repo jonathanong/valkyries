@@ -7,12 +7,12 @@
 
 assert(#ARGV > 0 and #ARGV % 2 == 0, 'ARGV must contain field/value pairs')
 
-local names = {}
+local values = {}
 for i = 1, #ARGV, 2 do
   if redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[i + 1]) == 1 then
     redis.call('PUBLISH', KEYS[1] .. ':' .. ARGV[i], ARGV[i + 1])
   end
-  names[#names + 1] = ARGV[i]
+  values[#values + 1] = redis.call('HGET', KEYS[1], ARGV[i])
 end
 
-return redis.call('HMGET', KEYS[1], unpack(names))
+return values

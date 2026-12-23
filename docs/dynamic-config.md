@@ -82,7 +82,8 @@ const flags = new DynamicConfig({
 - Restored fields are published, so other instances apply them at once.
 - A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
 - When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval.
-- It does not detect a value in Valkey that differs from the saved one.
+- It does not detect a value in Valkey that differs from the saved one. If Valkey loses the hash while a save is in progress, a load that started before the save can restore the older value.
+- Pass it in every process that uses the key. A process without it writes the defaults for missing fields.
 
 ## Public Properties
 
