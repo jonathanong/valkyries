@@ -6,7 +6,7 @@
 dynamic-config:{key}
 ```
 
-Fields are declared with `fieldTypes` and initialized from `defaultFields`. Missing defaults are written during initialization.
+Fields are declared with `fieldTypes` and initialized from `defaultFields`. During initialization, a field missing from Valkey gets its saved value when `loadMissingFields` returns one, and its default otherwise.
 
 Use `setField()` or `setFields()` to update values. Updates are written with a Lua script that performs `HSET` and `PUBLISH` in one roundtrip.
 
@@ -40,6 +40,9 @@ type DynamicConfigOptions = {
   key: string;
   fieldTypes: Record<string, "string" | "number" | "boolean">;
   defaultFields: Record<string, string | number | boolean>;
+  loadMissingFields?: (
+    names: readonly string[],
+  ) => Promise<Readonly<Record<string, string | number | boolean | null>>>;
   client?: GlideClient;
   inflightRetryAttempts?: number;
   inflightRetryDelayMs?: number;
@@ -49,7 +52,8 @@ type DynamicConfigOptions = {
 - `staleTtlSeconds`: refresh interval for local fields. Defaults to `60`.
 - `key`: logical config name. The hash key is `dynamic-config:${key}`.
 - `fieldTypes`: allowed fields and primitive types.
-- `defaultFields`: default values written when fields are missing.
+- `defaultFields`: default values written when fields are missing and `loadMissingFields`, if set, has no saved value for them.
+- `loadMissingFields`: optional loader for saved values. See [Keeping values outside Valkey](#keeping-values-outside-valkey).
 - `client`: optional `@valkey/valkey-glide` client. Defaults to the package dynamic-config client.
 - `inflightRetryAttempts`: attempts for a locally rejected, inflight-saturated Valkey command. Defaults to `VALKEY_INFLIGHT_RETRY_ATTEMPTS` or `3`.
 - `inflightRetryDelayMs`: minimum backoff between saturation retries. Defaults to `VALKEY_INFLIGHT_RETRY_DELAY_MS` or `1000`; retry delays are jittered up to five times this value.
@@ -59,6 +63,27 @@ Only Glide's local `Reached maximum inflight requests` rejection is retried. Oth
 The constructor starts initialization immediately. Call `waitForInitialization()` before reading fields during startup. An initialization failure is always passed to the Valkey error handler, in every `NODE_ENV`, so it never surfaces as an unhandled rejection; `waitForInitialization()` still rejects with the same error.
 
 Outside `NODE_ENV=test`, constructing multiple `DynamicConfig` instances with the same key throws.
+
+## Keeping values outside Valkey
+
+Valkey can lose its data. By default a config whose hash is gone goes back to `defaultFields`. When the application also saves its values in a database, pass `loadMissingFields` to restore them instead:
+
+```ts
+const flags = new DynamicConfig({
+  key: "feature-flags",
+  fieldTypes: { enabled: "boolean", sampleRate: "number" },
+  defaultFields: { enabled: false, sampleRate: 0 },
+  loadMissingFields: (names) => readSavedFields("feature-flags", names),
+});
+```
+
+- It runs during initialization and refresh, only when Valkey lacks at least one field, and gets the names of those fields.
+- Return only the fields that have a saved value. The others, and any that are `null`, get their default. A value that does not fit its field type throws.
+- Restored fields are published, so other instances apply them at once.
+- A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
+- When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval.
+- It does not detect a value in Valkey that differs from the saved one. If Valkey loses the hash while a save is in progress, a load that started before the save can restore the older value.
+- Pass it in every process that uses the key. A process without it writes the defaults for missing fields.
 
 ## Public Properties
 
@@ -156,7 +181,7 @@ try {
 }
 ```
 
-Holds stack: a field stays held until every hold on it is released. Calling the same release function again does nothing. Releasing does not restore a value; the next refresh applies the stored value, or the default when none is stored. Throws for unknown field names, in which case no field is held. `setField` and `setFields` still update held fields.
+Holds stack: a field stays held until every hold on it is released. Calling the same release function again does nothing. Releasing does not restore a value; the next refresh applies the stored value. When none is stored, it applies the value from `loadMissingFields`, or the default. Throws for unknown field names, in which case no field is held. `setField` and `setFields` still update held fields.
 
 ## `subscribe()`
 

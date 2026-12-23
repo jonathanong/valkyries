@@ -11,6 +11,7 @@ import { config } from "./config.mts";
 import {
   applyFieldsFromMap,
   buildMissingDefaultWrites,
+  fillMissingFields,
   getDynamicConfigFieldsMap,
   readCommittedFields,
   writeDynamicConfigFields,
@@ -61,6 +62,7 @@ export class DynamicConfig {
     defaultValue: DynamicConfigField;
   }[];
   private client: GlideClient;
+  private loadMissingFields: DynamicConfigOptions["loadMissingFields"];
   private inflightRetryAttempts: number;
   private inflightRetryDelayMs: number;
   private closed: boolean = false;
@@ -78,6 +80,7 @@ export class DynamicConfig {
     this.fieldTypes = options.fieldTypes;
     this.defaultFields = options.defaultFields;
     this.client = options.client ?? dynamicConfigValkeyClient;
+    this.loadMissingFields = options.loadMissingFields;
     this.inflightRetryAttempts = options.inflightRetryAttempts ?? config.inflight_retry_attempts;
     this.inflightRetryDelayMs = options.inflightRetryDelayMs ?? config.inflight_retry_delay_ms;
     this.fields = new Map();
@@ -157,8 +160,19 @@ export class DynamicConfig {
   stringifyField = stringifyField;
   parseField = parseField;
 
-  private getFieldsMap(): Promise<Record<string, { field: unknown; value: unknown }>> {
-    return getDynamicConfigFieldsMap(this.key, this.client, this.inflightRetryOptions);
+  private async getFieldsMap(): Promise<Record<string, { field: unknown; value: unknown }>> {
+    const { key, client, fieldsConfig, loadMissingFields } = this;
+    const retryOptions = this.inflightRetryOptions;
+    const fieldsMap = await getDynamicConfigFieldsMap(key, client, retryOptions);
+    if (!loadMissingFields) return fieldsMap;
+    return fillMissingFields({
+      key,
+      fieldsMap,
+      fieldsConfig,
+      loadMissingFields,
+      client,
+      retryOptions,
+    });
   }
 
   private get inflightRetryOptions() {
@@ -185,7 +199,7 @@ export class DynamicConfig {
   /**
    * Stops refresh, initialization and pub/sub messages from changing the named fields
    * until the returned function is called. Holds stack per field. Releasing a hold
-   * does not restore any value; the next refresh applies the stored or default value.
+   * does not restore any value; the next refresh applies the stored, saved or default value.
    * Intended for tests that override fields locally.
    */
   holdFields(names: readonly string[]): () => void {

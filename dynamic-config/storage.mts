@@ -1,7 +1,11 @@
 import { dynamicConfigValkeyClient } from "../clients.mts";
 import { loadPackageScript } from "../package-scripts.mts";
 import { registerScript } from "../scripts.mts";
-import type { DynamicConfigField, DynamicConfigFieldType } from "../types.mts";
+import type {
+  DynamicConfigField,
+  DynamicConfigFieldType,
+  DynamicConfigOptions,
+} from "../types.mts";
 import type { GlideClient } from "@valkey/valkey-glide";
 import { retrySaturationError } from "../retry.mts";
 import { parseField, stringifyField } from "./fields.mts";
@@ -124,6 +128,45 @@ function stringifyValkeyField(value: unknown): string {
 
 function isFieldEntry(entry: unknown): entry is { field: unknown; value: unknown } {
   return !!entry && typeof entry === "object" && "field" in entry && "value" in entry;
+}
+
+const fillMissingFieldsScript = registerScript(
+  loadPackageScript("dynamic-config-fill-missing-fields.lua"),
+);
+
+/** Writes saved values, or defaults, for the fields that `fieldsMap` lacks. Returns every field. */
+export async function fillMissingFields({
+  key,
+  fieldsMap,
+  fieldsConfig,
+  loadMissingFields,
+  client,
+  retryOptions,
+}: {
+  key: string;
+  fieldsMap: Record<string, { field: unknown; value: unknown }>;
+  fieldsConfig: { name: string; type: DynamicConfigFieldType; defaultValue: DynamicConfigField }[];
+  loadMissingFields: NonNullable<DynamicConfigOptions["loadMissingFields"]>;
+  client: GlideClient;
+  retryOptions: DynamicConfigInflightRetryOptions;
+}): Promise<Record<string, { field: unknown; value: unknown }>> {
+  const missing = fieldsConfig.filter(({ name }) => fieldsMap[name]?.value == null);
+  if (missing.length === 0) return fieldsMap;
+  const saved = await loadMissingFields(missing.map(({ name }) => name));
+  const args = missing.flatMap(({ name, type, defaultValue }) => [
+    name,
+    stringifyField(type, (Object.hasOwn(saved, name) ? saved[name] : undefined) ?? defaultValue),
+  ]);
+  const stored = await retrySaturationError(
+    () => client.invokeScript(fillMissingFieldsScript, { keys: [key], args }),
+    retryOptions,
+  );
+  if (!Array.isArray(stored) || stored.length !== missing.length) {
+    throw new Error("Unexpected dynamic config fill result");
+  }
+  const filled = { ...fieldsMap };
+  for (const [i, { name }] of missing.entries()) filled[name] = { field: name, value: stored[i] };
+  return filled;
 }
 
 const conditionalWriteScript = registerScript(

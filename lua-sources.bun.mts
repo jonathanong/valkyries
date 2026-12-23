@@ -8,6 +8,7 @@ import bloomFilterMexists from "./scripts/bloom-filter-mexists.lua" with { type:
 import bloomFilterReserve from "./scripts/bloom-filter-reserve.lua" with { type: "text" };
 import cacheDeleteWithInvalidation from "./scripts/cache-delete-with-invalidation.lua" with { type: "text" };
 import cacheSetIfNotInvalidated from "./scripts/cache-set-if-not-invalidated.lua" with { type: "text" };
+import dynamicConfigFillMissingFields from "./scripts/dynamic-config-fill-missing-fields.lua" with { type: "text" };
 import dynamicConfigSetFields from "./scripts/dynamic-config-set-fields.lua" with { type: "text" };
 import dynamicConfigSetFieldsIfUnchanged from "./scripts/dynamic-config-set-fields-if-unchanged.lua" with { type: "text" };
 import getValueWithTtl from "./scripts/get-value-with-ttl.lua" with { type: "text" };
@@ -33,6 +34,7 @@ export const luaSources: Readonly<Record<string, string>> = {
   "bloom-filter-reserve.lua": bloomFilterReserve,
   "cache-delete-with-invalidation.lua": cacheDeleteWithInvalidation,
   "cache-set-if-not-invalidated.lua": cacheSetIfNotInvalidated,
+  "dynamic-config-fill-missing-fields.lua": dynamicConfigFillMissingFields,
   "dynamic-config-set-fields.lua": dynamicConfigSetFields,
   "dynamic-config-set-fields-if-unchanged.lua": dynamicConfigSetFieldsIfUnchanged,
   "get-value-with-ttl.lua": getValueWithTtl,
