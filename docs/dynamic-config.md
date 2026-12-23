@@ -79,6 +79,7 @@ const flags = new DynamicConfig({
 
 - It runs during initialization and refresh, only when Valkey lacks at least one field, and gets the names of those fields.
 - Return only the fields that have a saved value. The others get their default. A value that does not fit its field type throws.
+- Restored fields are published, so other instances apply them at once.
 - A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
 - When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval.
 - It does not detect a value in Valkey that differs from the saved one.

@@ -65,6 +65,19 @@ describe("dynamic-config.load-missing-fields", () => {
     expect(await readHash(config)).toEqual({ enabled: "1", limit: "7" });
   });
 
+  it("publishes restored values to other instances", async () => {
+    const key = createDynamicConfigTestKey();
+    const saved = { enabled: true, limit: 7 };
+    const config = createConfig(async () => saved, key);
+    const other = createConfig(async () => saved, key);
+    await Promise.all([config.waitForInitialization(), other.waitForInitialization()]);
+    saved.limit = 8;
+    await dynamicConfigValkeyClient.del([config.key]);
+    await refreshNow(config);
+
+    await vi.waitFor(() => expect(other.getFields()).toEqual({ enabled: true, limit: 8 }));
+  });
+
   it("keeps a value that another writer sets while it loads", async () => {
     const key = createDynamicConfigTestKey();
     const config = createConfig(async () => {
