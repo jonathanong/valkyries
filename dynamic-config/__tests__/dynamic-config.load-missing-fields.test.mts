@@ -43,6 +43,15 @@ describe("dynamic-config.load-missing-fields", () => {
     expect(await readHash(config)).toEqual({ enabled: "0", limit: "7" });
   });
 
+  it("uses the default for a saved value of null", async () => {
+    const saved = { enabled: null, limit: null } as unknown as Record<string, DynamicConfigField>;
+    const config = createConfig(async () => saved);
+    await config.waitForInitialization();
+
+    expect(config.getFields()).toEqual({ enabled: false, limit: 1 });
+    expect(await readHash(config)).toEqual({ enabled: "0", limit: "1" });
+  });
+
   it("asks only for the fields that Valkey lacks", async () => {
     const key = createDynamicConfigTestKey();
     await dynamicConfigValkeyClient.hset(`dynamic-config:${key}`, { limit: "3" });

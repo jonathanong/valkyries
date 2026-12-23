@@ -6,7 +6,7 @@
 dynamic-config:{key}
 ```
 
-Fields are declared with `fieldTypes` and initialized from `defaultFields`. Missing defaults are written during initialization.
+Fields are declared with `fieldTypes` and initialized from `defaultFields`. During initialization, a field missing from Valkey gets its saved value when `loadMissingFields` returns one, and its default otherwise.
 
 Use `setField()` or `setFields()` to update values. Updates are written with a Lua script that performs `HSET` and `PUBLISH` in one roundtrip.
 
@@ -52,7 +52,7 @@ type DynamicConfigOptions = {
 - `staleTtlSeconds`: refresh interval for local fields. Defaults to `60`.
 - `key`: logical config name. The hash key is `dynamic-config:${key}`.
 - `fieldTypes`: allowed fields and primitive types.
-- `defaultFields`: default values written when fields are missing.
+- `defaultFields`: default values written when fields are missing and `loadMissingFields`, if set, has no saved value for them.
 - `loadMissingFields`: optional loader for saved values. See [Keeping values outside Valkey](#keeping-values-outside-valkey).
 - `client`: optional `@valkey/valkey-glide` client. Defaults to the package dynamic-config client.
 - `inflightRetryAttempts`: attempts for a locally rejected, inflight-saturated Valkey command. Defaults to `VALKEY_INFLIGHT_RETRY_ATTEMPTS` or `3`.
@@ -78,7 +78,7 @@ const flags = new DynamicConfig({
 ```
 
 - It runs during initialization and refresh, only when Valkey lacks at least one field, and gets the names of those fields.
-- Return only the fields that have a saved value. The others get their default. A value that does not fit its field type throws.
+- Return only the fields that have a saved value. The others, and any that are `null`, get their default. A value that does not fit its field type throws.
 - Restored fields are published, so other instances apply them at once.
 - A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
 - When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval.
@@ -181,7 +181,7 @@ try {
 }
 ```
 
-Holds stack: a field stays held until every hold on it is released. Calling the same release function again does nothing. Releasing does not restore a value; the next refresh applies the stored value, or the default when none is stored. Throws for unknown field names, in which case no field is held. `setField` and `setFields` still update held fields.
+Holds stack: a field stays held until every hold on it is released. Calling the same release function again does nothing. Releasing does not restore a value; the next refresh applies the stored value. When none is stored, it applies the value from `loadMissingFields`, or the default. Throws for unknown field names, in which case no field is held. `setField` and `setFields` still update held fields.
 
 ## `subscribe()`
 

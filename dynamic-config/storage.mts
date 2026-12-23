@@ -155,7 +155,7 @@ export async function fillMissingFields({
   const saved = await loadMissingFields(missing.map(({ name }) => name));
   const args = missing.flatMap(({ name, type, defaultValue }) => [
     name,
-    stringifyField(type, Object.hasOwn(saved, name) ? saved[name] : defaultValue),
+    stringifyField(type, (Object.hasOwn(saved, name) ? saved[name] : undefined) ?? defaultValue),
   ]);
   const stored = await retrySaturationError(
     () => client.invokeScript(fillMissingFieldsScript, { keys: [key], args }),

@@ -199,7 +199,7 @@ export class DynamicConfig {
   /**
    * Stops refresh, initialization and pub/sub messages from changing the named fields
    * until the returned function is called. Holds stack per field. Releasing a hold
-   * does not restore any value; the next refresh applies the stored or default value.
+   * does not restore any value; the next refresh applies the stored, saved or default value.
    * Intended for tests that override fields locally.
    */
   holdFields(names: readonly string[]): () => void {
