@@ -115,9 +115,9 @@ When several callers miss the same serialized key on one `ValkeyCache` instance,
 - The load stops being shared once it settles. A rejection reaches every waiter and is not cached.
 - Waiters receive the same object. Copy it before changing it.
 - `fn` runs in the first caller's async context. If it uses that caller's `AbortSignal`, aborting it rejects every waiter.
-- Give `fn` a timeout. While a load hangs, later misses for its key wait for it too.
+- Give `fn` a timeout. While a load hangs, misses for its key in the next 60 seconds wait for it too.
 - `fn` must not read its own key through the same instance's `cacheGetByAny`: it would wait for itself.
-- A call made after `delete()` or `ValkeyCache.deleteFromCaches()` resolves never joins a load that started before it, also when another process made the delete.
+- A call made after `delete()` or `ValkeyCache.deleteFromCaches()` resolves never joins a load that started before it, also when another process made the delete. Deletes made by processes still running valkyries 0.18.0 or older are the exception: they all write the same marker, so two of them within 60 seconds cannot be told apart.
 - `invalidate()` and `ValkeyCache.invalidateMany()` do the same within their own process only. They write no marker, so a call in another process can still join a load that was already running there.
 - When the Valkey read fails and `fallbackOnReadError` is on, the fallback calls share a load too, so a Valkey outage does not send every request to the source. These callers cannot see deletes made by other processes, so they can receive a value read just before one. Deletes made through the same instance still apply.
 - `cacheGetByAnyBatch()` and stale refreshes neither join nor start a shared load.

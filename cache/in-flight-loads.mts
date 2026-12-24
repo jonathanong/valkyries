@@ -1,3 +1,5 @@
+import { INVALIDATION_MARKER_TTL_SECONDS } from "./constants.mts";
+
 /**
  * Identifies the last invalidation a read saw for its key: the marker's token, `null` when there was
  * no marker, or `undefined` when the read failed and the state is unknown.
@@ -7,6 +9,7 @@ export type InvalidationToken = string | null | undefined;
 type InFlightLoad = {
   invalidationToken: InvalidationToken;
   prefixInvalidations: number;
+  startedAt: number;
   promise: Promise<unknown>;
 };
 
@@ -24,7 +27,8 @@ export class InFlightLoads {
 
   /**
    * Joins the running load for the key, or starts one. A caller joins only a load that started from
-   * the same invalidation state, so it never receives a value read before an invalidation it can see.
+   * the same invalidation state, so it never receives a value read before an invalidation it can see. A load older than the
+   * marker's TTL is not joined, because the marker of an invalidation since then may have expired.
    */
   share<T>(
     serializedKey: string,
@@ -35,12 +39,19 @@ export class InFlightLoads {
     if (
       running !== undefined &&
       running.invalidationToken === invalidationToken &&
-      running.prefixInvalidations === prefixInvalidations
+      running.prefixInvalidations === prefixInvalidations &&
+      performance.now() - running.startedAt < INVALIDATION_MARKER_TTL_SECONDS * 1000
     ) {
       return running.promise as Promise<T>;
     }
-    const promise = load();
-    const started: InFlightLoad = { invalidationToken, prefixInvalidations, promise };
+    // Deferred so that an invalidation made synchronously by the load finds it registered.
+    const promise = Promise.resolve().then(load);
+    const started: InFlightLoad = {
+      invalidationToken,
+      prefixInvalidations,
+      startedAt: performance.now(),
+      promise,
+    };
     this.loads.set(serializedKey, started);
     const clear = () => {
       if (this.loads.get(serializedKey) === started) this.loads.delete(serializedKey);

@@ -1,6 +1,7 @@
 import type { GlideClient } from "@valkey/valkey-glide";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ValkeyCache } from "../../cache.mts";
+import { cacheValkeyClient } from "../../clients.mts";
 import { setValkeyErrorHandler } from "../../errors.mts";
 
 function uniqueKey(label: string) {
@@ -133,6 +134,52 @@ describe("cache.shared-loads", () => {
 
     await expect(Promise.all([second, third])).resolves.toEqual(["new", "new"]);
     expect(fetch).toHaveBeenCalledTimes(2);
+    await cache.delete(key);
+  });
+
+  it("does not join a load that may have outlived the marker of a delete", async () => {
+    const cache = makeCache();
+    const key = uniqueKey("expired-marker");
+    const { fetch, calls } = controlledFetch();
+    const read = cache.cacheGetByAny(fetch);
+
+    const [first] = await startReads(cache, () => read(key), 1);
+    await makeCache().delete(key);
+    await cacheValkeyClient.unlink([`cache:${cache.prefix}:invalidation:{${key}}`]);
+    const later = performance.now() + 60_000;
+    const clock = vi.spyOn(performance, "now").mockReturnValue(later);
+    let second: Promise<string | null> | undefined;
+    try {
+      [second] = await startReads(cache, () => read(key), 1);
+    } finally {
+      clock.mockRestore();
+    }
+
+    expect(calls).toHaveLength(2);
+    calls[0]!.resolve("old");
+    calls[1]!.resolve("new");
+    await expect(Promise.all([first, second])).resolves.toEqual(["old", "new"]);
+    await cache.delete(key);
+  });
+
+  it("does not join a load whose fn invalidates the cache synchronously", async () => {
+    const cache = makeCache();
+    const key = uniqueKey("sync-invalidate");
+    const { fetch, calls } = controlledFetch();
+    let invalidation: Promise<void> | undefined;
+    const read = cache.cacheGetByAny((id: string) => {
+      invalidation ??= cache.invalidate();
+      return fetch(id);
+    });
+
+    const [first] = await startReads(cache, () => read(key), 1);
+    await invalidation;
+    const [second] = await startReads(cache, () => read(key), 1);
+
+    expect(calls).toHaveLength(2);
+    calls[0]!.resolve("old");
+    calls[1]!.resolve("new");
+    await expect(Promise.all([first, second])).resolves.toEqual(["old", "new"]);
     await cache.delete(key);
   });
 
