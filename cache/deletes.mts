@@ -56,6 +56,8 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
       keys: [...keyArray, ...invalidationKeys],
       args: [String(keyArray.length), String(INVALIDATION_MARKER_TTL_SECONDS), randomUUID()],
     });
+    // Again, for loads that started while the script ran and may have read before the delete.
+    this.inFlightLoads.forget(serializedKeys);
     const count = normalizeCountResult(result);
     emitValkeyEvent("cache:delete", { cacheName: this.prefix, keys: serializedKeys });
     return count;
@@ -177,6 +179,8 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
         prefix ? `${CACHE_NAMESPACE}:${prefix}:` : `${CACHE_NAMESPACE}:`,
       ),
     );
+    // Again, for loads that started during the scan.
+    recordPrefixInvalidation();
     for (const prefix of uniquePrefixes) {
       emitValkeyEvent("cache:invalidate", { cacheName: prefix });
     }
@@ -201,6 +205,7 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
     });
 
     for (const entry of entries) {
+      entry.cache.inFlightLoads.forget(entry.serializedKeys);
       emitValkeyEvent("cache:delete", {
         cacheName: entry.cache.prefix,
         keys: entry.serializedKeys,

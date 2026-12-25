@@ -2,6 +2,7 @@ import type { GlideClient } from "@valkey/valkey-glide";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ValkeyCache } from "../../cache.mts";
 import { cacheValkeyClient } from "../../clients.mts";
+import { cacheDeleteWithInvalidationScript } from "../constants.mts";
 import { setValkeyErrorHandler } from "../../errors.mts";
 
 function uniqueKey(label: string) {
@@ -181,6 +182,39 @@ describe("cache.shared-loads", () => {
     calls[1]!.resolve("new");
     await expect(Promise.all([first, second])).resolves.toEqual(["old", "new"]);
     await cache.delete(key);
+  });
+
+  it.each<[string, (cache: ValkeyCache) => Promise<unknown>]>([
+    ["delete()", (cache) => cache.delete("key")],
+    ["deleteFromCaches()", (cache) => ValkeyCache.deleteFromCaches([{ cache, keys: ["key"] }])],
+    ["invalidate()", (cache) => cache.invalidate()],
+  ])("does not join a load that started while %s was running", async (_name, invalidate) => {
+    const running = Promise.withResolvers<void>();
+    const client = {
+      invokeScript: async (script: unknown) => {
+        if (script !== cacheDeleteWithInvalidationScript) throw new Error("reads are failing");
+        await running.promise;
+        return 1;
+      },
+      scan: async () => {
+        await running.promise;
+        return ["0", []];
+      },
+    };
+    const cache = makeCache(client as unknown as GlideClient);
+    const { fetch, calls } = controlledFetch();
+    const read = cache.cacheGetByAny(fetch);
+
+    const invalidation = invalidate(cache);
+    const [during] = await startReads(cache, () => read("key"), 1);
+    running.resolve();
+    await invalidation;
+    const [after] = await startReads(cache, () => read("key"), 1);
+
+    expect(calls).toHaveLength(2);
+    calls[0]!.resolve("old");
+    calls[1]!.resolve("new");
+    await expect(Promise.all([during, after])).resolves.toEqual(["old", "new"]);
   });
 
   it("shares the fallback load when Valkey reads fail, until the key is deleted", async () => {

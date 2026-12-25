@@ -136,6 +136,23 @@ describe("lua scripts", () => {
     }
   });
 
+  it("returns the invalidation token on a cache miss", async () => {
+    const key = `cache:lua:{${uniqueId("cache-token")}}`;
+    const markerKey = `${key}:invalidated`;
+    const read = () =>
+      cacheValkeyClient.invokeScript(scriptRegistry.getValueWithTtl, {
+        keys: [key, markerKey],
+        args: [""],
+      });
+    try {
+      expect(await read()).toEqual([null, -2, 0, null]);
+      await cacheValkeyClient.set(markerKey, "token-1");
+      expect(await read()).toEqual([null, -2, 0, "token-1"]);
+    } finally {
+      await unlink([markerKey]);
+    }
+  });
+
   it("covers bloom filter scripts and ready-marker variants", async () => {
     const id = uniqueId("bloom");
     const liveKey = `lua:${id}:live`;
