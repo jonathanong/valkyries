@@ -213,12 +213,13 @@ export type DynamicConfigOptions = {
   key: string;
   /** The fields and types of the hash to use for the distributed configuration */
   fieldTypes: Record<string, DynamicConfigFieldType>;
-  /** The default field values if not set */
+  /** The value of each field that has no value set. Defaults are never written to Valkey. */
   defaultFields: Record<string, DynamicConfigField>;
   /**
    * Loads saved values for fields that Valkey does not have, for example after a flush. Return only
-   * the fields that have a saved value; the others get their default. When it throws, nothing is
-   * written: initialization rejects, and a refresh keeps the local values and runs again later.
+   * the fields that have a saved value; the others get their default and are not asked for again.
+   * Throw instead of returning a partial result: then nothing is written, initialization rejects,
+   * and a refresh keeps the local values and runs again later.
    */
   loadMissingFields?: (
     names: readonly string[],

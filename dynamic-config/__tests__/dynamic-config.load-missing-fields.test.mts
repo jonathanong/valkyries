@@ -40,7 +40,10 @@ describe("dynamic-config.load-missing-fields", () => {
 
     expect(load.mock.calls).toEqual([[["enabled", "limit"]]]);
     expect(config.getFields()).toEqual({ enabled: false, limit: 7 });
-    expect(await readHash(config)).toEqual({ enabled: "0", limit: "7" });
+    expect(await readHash(config)).toEqual({
+      limit: "7",
+      "__no-saved-value:enabled": "boolean",
+    });
   });
 
   it("uses the default for a saved value of null", async () => {
@@ -48,7 +51,10 @@ describe("dynamic-config.load-missing-fields", () => {
     await config.waitForInitialization();
 
     expect(config.getFields()).toEqual({ enabled: false, limit: 1 });
-    expect(await readHash(config)).toEqual({ enabled: "0", limit: "1" });
+    expect(await readHash(config)).toEqual({
+      "__no-saved-value:enabled": "boolean",
+      "__no-saved-value:limit": "number",
+    });
   });
 
   it("asks only for the fields that Valkey lacks", async () => {
@@ -95,7 +101,10 @@ describe("dynamic-config.load-missing-fields", () => {
     await config.waitForInitialization();
 
     expect(config.getFields()).toEqual({ enabled: false, limit: 9 });
-    expect(await readHash(config)).toEqual({ enabled: "0", limit: "9" });
+    expect(await readHash(config)).toEqual({
+      limit: "9",
+      "__no-saved-value:enabled": "boolean",
+    });
   });
 
   it("writes nothing and keeps local values when a refresh cannot load", async () => {

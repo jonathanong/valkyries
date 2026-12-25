@@ -10,7 +10,6 @@ import { handleValkeyError } from "./errors.mts";
 import { config } from "./config.mts";
 import {
   applyFieldsFromMap,
-  buildMissingDefaultWrites,
   fillMissingFields,
   getDynamicConfigFieldsMap,
   readCommittedFields,
@@ -120,23 +119,16 @@ export class DynamicConfig {
   async initialize() {
     this.validateFieldTypes();
     const fieldsMap = await this.getFieldsMap();
-    const { toApply, writeArgs } = buildMissingDefaultWrites({
-      fieldsMap,
-      fieldsConfig: this.fieldsConfig,
-    });
-    await writeDynamicConfigFields({
-      key: this.key,
-      args: writeArgs,
-      client: this.client,
-      retryOptions: this.inflightRetryOptions,
-    });
+    // Parse every field before changing any, so that an invalid stored value changes nothing.
+    const loaded = new Map<string, DynamicConfigField>();
+    await applyFieldsFromMap({ fields: loaded, fieldsMap, fieldsConfig: this.fieldsConfig });
 
     // Keep identity stable for callers that captured `fields` by reference.
     // Held fields keep a value the caller already set.
     for (const name of this.fields.keys()) {
       if (!this.heldFieldCounts.has(name)) this.fields.delete(name);
     }
-    for (const [name, value] of toApply) {
+    for (const [name, value] of loaded) {
       if (this.heldFieldCounts.has(name) && this.fields.has(name)) continue;
       this.fields.set(name, value);
     }

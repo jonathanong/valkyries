@@ -24,7 +24,10 @@ end
 if changed then return current end
 
 redis.call('HSET', KEYS[1], unpack(ARGV, firstWrite))
+local markers = {}
 for i = firstWrite, #ARGV, 2 do
+  markers[#markers + 1] = '__no-saved-value:' .. ARGV[i]
   redis.call('PUBLISH', KEYS[1] .. ':' .. ARGV[i], ARGV[i + 1])
 end
+redis.call('HDEL', KEYS[1], unpack(markers))
 return 1

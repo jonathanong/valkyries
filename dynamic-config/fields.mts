@@ -1,5 +1,11 @@
 import type { DynamicConfigField, DynamicConfigFieldType } from "../types.mts";
 
+/**
+ * A hash field with this prefix records that `loadMissingFields` had no saved value for a field.
+ * Its value is the field type the loader was asked for. The write scripts use the same prefix.
+ */
+export const NO_SAVED_VALUE_PREFIX = "__no-saved-value:";
+
 export function validateFieldTypes(
   fieldTypes: Record<string, DynamicConfigFieldType>,
   defaultFields: Record<string, DynamicConfigField>,
@@ -14,6 +20,9 @@ export function validateFieldTypes(
   // Impact: Faster execution during initialization, especially with many config fields.
   for (const name of Object.keys(fieldTypes)) {
     const type = fieldTypes[name];
+    if (name.startsWith(NO_SAVED_VALUE_PREFIX)) {
+      throw new Error(`Field name ${name} is reserved`);
+    }
     if (!(name in defaultFields)) throw new Error(`Default field ${name} is not defined`);
     const defaultValue = defaultFields[name];
     if (type === "string" && typeof defaultValue !== "string") {

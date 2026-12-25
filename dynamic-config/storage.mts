@@ -8,7 +8,7 @@ import type {
 } from "../types.mts";
 import type { GlideClient } from "@valkey/valkey-glide";
 import { retrySaturationError } from "../retry.mts";
-import { parseField, stringifyField } from "./fields.mts";
+import { NO_SAVED_VALUE_PREFIX, parseField, stringifyField } from "./fields.mts";
 
 export type DynamicConfigInflightRetryOptions = {
   attempts: number;
@@ -90,33 +90,6 @@ export async function writeDynamicConfigFields({
   );
 }
 
-export function buildMissingDefaultWrites({
-  fieldsMap,
-  fieldsConfig,
-}: {
-  fieldsMap: Record<string, { field: unknown; value: unknown }>;
-  fieldsConfig: { name: string; type: DynamicConfigFieldType; defaultValue: DynamicConfigField }[];
-}) {
-  const toApply: [string, DynamicConfigField][] = [];
-  toApply.length = fieldsConfig.length;
-  const writeArgs: string[] = [];
-  // ⚡ Bolt Optimization:
-  // What: Iterate over pre-merged fieldsConfig instead of Object.keys(fieldTypes).
-  // Why: Avoids Object.keys() and prevents dictionary lookups (fieldTypes[name], defaultFields[name]) in hot loop.
-  // Impact: ~66% faster iteration over default field configurations and lower GC pressure.
-  for (let i = 0; i < fieldsConfig.length; i++) {
-    const { name, type, defaultValue } = fieldsConfig[i];
-    const valkeyEntry = fieldsMap[name];
-    if (valkeyEntry?.value != null) {
-      toApply[i] = [name, parseField(type, stringifyValkeyField(valkeyEntry.value))];
-    } else {
-      writeArgs.push(name, stringifyField(type, defaultValue));
-      toApply[i] = [name, defaultValue];
-    }
-  }
-  return { toApply, writeArgs };
-}
-
 function stringifyValkeyField(value: unknown): string {
   if (Buffer.isBuffer(value)) return value.toString();
   if (typeof value === "string") return value;
@@ -134,7 +107,10 @@ const fillMissingFieldsScript = registerScript(
   loadPackageScript("dynamic-config-fill-missing-fields.lua"),
 );
 
-/** Writes saved values, or defaults, for the fields that `fieldsMap` lacks. Returns every field. */
+/**
+ * Loads saved values for the fields that `fieldsMap` lacks and has not been asked about, writes the
+ * ones that exist and marks the others. Returns `fieldsMap` with the asked fields as now stored.
+ */
 export async function fillMissingFields({
   key,
   fieldsMap,
@@ -150,13 +126,17 @@ export async function fillMissingFields({
   client: GlideClient;
   retryOptions: DynamicConfigInflightRetryOptions;
 }): Promise<Record<string, { field: unknown; value: unknown }>> {
-  const missing = fieldsConfig.filter(({ name }) => fieldsMap[name]?.value == null);
+  const missing = fieldsConfig.filter(({ name, type }) => {
+    if (fieldsMap[name]?.value != null) return false;
+    const marker = fieldsMap[NO_SAVED_VALUE_PREFIX + name]?.value;
+    return marker == null || stringifyValkeyField(marker) !== type;
+  });
   if (missing.length === 0) return fieldsMap;
   const saved = await loadMissingFields(missing.map(({ name }) => name));
-  const args = missing.flatMap(({ name, type, defaultValue }) => [
-    name,
-    stringifyField(type, (Object.hasOwn(saved, name) ? saved[name] : undefined) ?? defaultValue),
-  ]);
+  const args = missing.flatMap(({ name, type }) => {
+    const value = Object.hasOwn(saved, name) ? saved[name] : undefined;
+    return value == null ? [name, type, "0", ""] : [name, type, "1", stringifyField(type, value)];
+  });
   const stored = await retrySaturationError(
     () => client.invokeScript(fillMissingFieldsScript, { keys: [key], args }),
     retryOptions,
