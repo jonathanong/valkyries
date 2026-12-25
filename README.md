@@ -98,7 +98,7 @@ await flags.waitForInitialization();
 await flags.setField("enabled", true);
 ```
 
-Dynamic config stores fields in a Valkey hash and publishes changes over pub/sub.
+Dynamic config stores fields in a Valkey hash and publishes changes over pub/sub. A default is used only when no value is set, and defaults are never written to Valkey.
 
 ## Channel Pub/Sub
 

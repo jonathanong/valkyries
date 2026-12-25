@@ -6,7 +6,13 @@
 dynamic-config:{key}
 ```
 
-Fields are declared with `fieldTypes` and initialized from `defaultFields`. During initialization, a field missing from Valkey gets its saved value when `loadMissingFields` returns one, and its default otherwise.
+Fields are declared with `fieldTypes`. A default is used only when no value is set, and defaults are never written to Valkey. The value of a field is:
+
+1. the value in the hash,
+2. otherwise the saved value from `loadMissingFields`, when it is set,
+3. otherwise the value in `defaultFields`.
+
+Changing a default in code therefore takes effect on an existing hash, except for defaults that an earlier version already [stored there](#upgrading-from-a-version-that-stored-defaults).
 
 Use `setField()` or `setFields()` to update values. Updates are written with a Lua script that performs `HSET` and `PUBLISH` in one roundtrip.
 
@@ -51,8 +57,8 @@ type DynamicConfigOptions = {
 
 - `staleTtlSeconds`: refresh interval for local fields. Defaults to `60`.
 - `key`: logical config name. The hash key is `dynamic-config:${key}`.
-- `fieldTypes`: allowed fields and primitive types.
-- `defaultFields`: default values written when fields are missing and `loadMissingFields`, if set, has no saved value for them.
+- `fieldTypes`: allowed fields and primitive types. Field names that start with `__no-saved-value:` are reserved.
+- `defaultFields`: the value of each field that has no value set. Never written to Valkey.
 - `loadMissingFields`: optional loader for saved values. See [Keeping values outside Valkey](#keeping-values-outside-valkey).
 - `client`: optional `@valkey/valkey-glide` client. Defaults to the package dynamic-config client.
 - `inflightRetryAttempts`: attempts for a locally rejected, inflight-saturated Valkey command. Defaults to `VALKEY_INFLIGHT_RETRY_ATTEMPTS` or `3`.
@@ -77,13 +83,28 @@ const flags = new DynamicConfig({
 });
 ```
 
-- It runs during initialization and refresh, only when Valkey lacks at least one field, and gets the names of those fields.
+- It runs during initialization and refresh. It gets the names of the fields that are not in the hash and have not been loaded since the hash was created.
 - Return only the fields that have a saved value. The others, and any that are `null`, get their default. A value that does not fit its field type throws.
-- Restored fields are published, so other instances apply them at once.
+- Only restored values are written and published, so other instances apply them at once.
 - A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
-- When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval.
-- It does not detect a value in Valkey that differs from the saved one. If Valkey loses the hash while a save is in progress, a load that started before the save can restore the older value.
-- Pass it in every process that uses the key. A process without it writes the defaults for missing fields.
+- When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval. Throw instead of returning a partial result: a field left out counts as having no saved value.
+- It does not detect a value in Valkey that differs from the saved one. If Valkey loses the hash while a save is in progress, a load that started before the save can restore the older value, or record that there is none.
+- Pass it in every process that uses the key. A process without it uses the defaults for fields that no other process has restored.
+
+### Markers
+
+For each field the loader has no saved value for, the hash gets an entry named `__no-saved-value:{name}` that holds the field type. The loader is not asked about that field again while the entry exists. Markers are never returned as fields.
+
+- A field that a deploy adds has no marker, so its saved value is loaded. A field whose type changes is loaded again.
+- Deleting the hash deletes the markers, so the next refresh loads every saved value again.
+- `setFields()` and `setFieldsIfUnchanged()` remove the markers of the fields they write.
+- A value that is added to the database without one of those calls is not loaded while the marker exists. Call `setFields()`, or delete the marker or the hash.
+
+## Upgrading from a version that stored defaults
+
+Versions up to 0.19 wrote every default into the hash. Those entries are ordinary values now: they win over the saved value and over a changed default until the hash is cleared.
+
+Older processes write defaults again whenever they start or refresh, and they do not remove markers. Clear the hash (`DEL dynamic-config:{key}`) after the last older process is gone. A config with `loadMissingFields` restores its saved values at the next refresh. Every value that is only in Valkey, including all of them without a loader, is lost, so write those again afterwards, or delete just the fields that hold old defaults with `HDEL`.
 
 ## Public Properties
 
@@ -100,7 +121,7 @@ const flags = new DynamicConfig({
 config.waitForInitialization(): Promise<void>
 ```
 
-Waits for field validation, default writes, initial field loading, pub/sub subscription, and timer creation.
+Waits for field validation, initial field loading, pub/sub subscription, and timer creation.
 
 The shared subscription client uses a 2-second native connection timeout and a per-attempt creation deadline (`VALKEY_SUBSCRIPTION_CREATION_TIMEOUT_MS`, default 5 seconds). A creation that rejects or reaches the deadline is retried up to `VALKEY_SUBSCRIPTION_CREATION_ATTEMPTS` total attempts (default 3), with exponential backoff starting at 1 second and capped at 5 seconds. A failure that will be retried is emitted as a Node process warning of type `ValkeySubscriptionWarning` (see `process.on("warning")`), not through the Valkey error handler, so a slow attempt followed by a successful retry never reports an error. The timeout message names the attempt and how long the deadline actually took to fire; a value well above the deadline points at event-loop starvation rather than a stalled connection. A client that finishes creation after its deadline is closed rather than retained, with a warning that gives its real creation time; a native failure that arrives after the deadline is also a warning. Only the final failure when attempts run out goes to the Valkey error handler; if shutdown stops retries, the rejection is reported once by `closeValkeyClients()` instead. Once attempts run out, the cached attempt is cleared and callers receive the last attempt's error; a later explicit call can start a new attempt. Shutdown stops further retries. Retries do not cancel an unresolved native creation operation.
 
@@ -144,7 +165,7 @@ if (!result.applied) {
 }
 ```
 
-Each attempt checks every field in `expected` and performs any writes in one atomic Lua script. Include every field whose value the edit depends on, even if you only write a subset. A missing field compares as its default. Both arguments must contain at least one field and use the same validation, coercion and encoding as `setFields()`. Numbers and booleans compare by value (for example, stored `1.0` matches the number `1`). Strings compare exactly.
+Each attempt checks every field in `expected` and performs any writes in one atomic Lua script. Include every field whose value the edit depends on, even if you only write a subset. A field that is not in the hash compares as its default. Both arguments must contain at least one field and use the same validation, coercion and encoding as `setFields()`. Numbers and booleans compare by value (for example, stored `1.0` matches the number `1`). Strings compare exactly.
 
 - On a match, the script writes and publishes each entry in `fields` atomically. The method updates local fields and returns `{ applied: true }`.
 - On a conflict, it writes and publishes nothing and leaves local fields alone. It returns `{ applied: false, current }`, where `current` contains the parsed values of **all** expected fields at comparison time.

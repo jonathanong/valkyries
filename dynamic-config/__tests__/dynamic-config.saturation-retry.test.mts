@@ -91,16 +91,17 @@ describe("DynamicConfig.saturation-retry", () => {
     await initialization;
 
     expect(hgetall).toHaveBeenCalledTimes(3);
-    expect(invokeScript).toHaveBeenCalledTimes(1);
+    expect(invokeScript).not.toHaveBeenCalled();
     expect(dynamicConfig.getFields()).toEqual({ name: "default" });
   });
 
-  it("retries the initialization script that writes missing defaults", async () => {
+  it("retries the initialization script that fills missing fields", async () => {
     const { client, invokeScript } = makeClient({
       reads: [[]],
-      writes: [new Error("Reached maximum inflight requests"), null],
+      writes: [new Error("Reached maximum inflight requests"), [null]],
     });
     const dynamicConfig = createDynamicConfig(client, {
+      loadMissingFields: async () => ({}),
       inflightRetryAttempts: 2,
       inflightRetryDelayMs: 1,
     });
@@ -240,7 +241,7 @@ describe("DynamicConfig.saturation-retry", () => {
 
   it("keeps a newer successful edit when the earlier script response arrives last", async () => {
     const first = Promise.withResolvers<number>();
-    const { client } = makeClient({ writes: [1, first.promise, 1, ["second"]] });
+    const { client } = makeClient({ writes: [first.promise, 1, ["second"]] });
     const config = createDynamicConfig(client);
 
     await config.waitForInitialization();
@@ -256,7 +257,7 @@ describe("DynamicConfig.saturation-retry", () => {
     ["second", "second"],
   ])("reconciles a delayed %s message against the primary", async (message, stored) => {
     const first = Promise.withResolvers<number>();
-    const { client } = makeClient({ writes: [1, first.promise, [stored]] });
+    const { client } = makeClient({ writes: [first.promise, [stored]] });
     const config = createDynamicConfig(client);
     await config.waitForInitialization();
     const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
@@ -269,7 +270,7 @@ describe("DynamicConfig.saturation-retry", () => {
 
   it("uses commit order when saturation delays the first call", async () => {
     const { client } = makeClient({
-      writes: [1, new Error("Reached maximum inflight requests"), 1, 1, ["last"]],
+      writes: [new Error("Reached maximum inflight requests"), 1, 1, ["last"]],
     });
     const config = createDynamicConfig(client, {
       inflightRetryAttempts: 2,
@@ -289,7 +290,7 @@ describe("DynamicConfig.saturation-retry", () => {
       const first = Promise.withResolvers<number>();
       const { client } = makeClient({
         reads: [[], [{ field: "name", value: "second" }]],
-        writes: [1, first.promise, result],
+        writes: [first.promise, result],
       });
       const config = createDynamicConfig(client);
       await config.waitForInitialization();
@@ -305,7 +306,7 @@ describe("DynamicConfig.saturation-retry", () => {
 
   it("reads again if a message overlaps reconciliation", async () => {
     const read = Promise.withResolvers<string[]>();
-    const { client, invokeScript } = makeClient({ writes: [1, 1, read.promise, ["newest"]] });
+    const { client, invokeScript } = makeClient({ writes: [1, read.promise, ["newest"]] });
     const config = createDynamicConfig(client);
     await config.waitForInitialization();
     const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
@@ -325,7 +326,7 @@ describe("DynamicConfig.saturation-retry", () => {
   it("preserves a message that arrives during the final reconciliation read", async () => {
     const first = Promise.withResolvers<string[]>();
     const second = Promise.withResolvers<string[]>();
-    const { client, invokeScript } = makeClient({ writes: [1, 1, first.promise, second.promise] });
+    const { client, invokeScript } = makeClient({ writes: [1, first.promise, second.promise] });
     const config = createDynamicConfig(client);
     await config.waitForInitialization();
     const handler = clients.addPubSubMessageHandler.mock.calls[0][0];
@@ -335,7 +336,7 @@ describe("DynamicConfig.saturation-retry", () => {
     handler({ channel: config.key + ":name", message: "second" });
     first.resolve(["first"]);
     await vi.advanceTimersByTimeAsync(0);
-    expect(invokeScript).toHaveBeenCalledTimes(4);
+    expect(invokeScript).toHaveBeenCalledTimes(3);
     handler({ channel: config.key + ":name", message: "third" });
     second.resolve(["second"]);
     await pending;
@@ -343,7 +344,7 @@ describe("DynamicConfig.saturation-retry", () => {
   });
 
   it("keeps a committed result when the reconciliation read fails", async () => {
-    const { client } = makeClient({ writes: [1, 1, new Error("Connection closed")] });
+    const { client } = makeClient({ writes: [1, new Error("Connection closed")] });
     const config = createDynamicConfig(client);
     await config.waitForInitialization();
     const pending = config.setFieldsIfUnchanged({ name: "default" }, { name: "first" });
@@ -356,7 +357,7 @@ describe("DynamicConfig.saturation-retry", () => {
   });
 
   it("bounds encoding retries and returns the last snapshot without applying locally", async () => {
-    const { client, invokeScript } = makeClient({ writes: [1, ["1.0"], [null], ["1e0"]] });
+    const { client, invokeScript } = makeClient({ writes: [["1.0"], [null], ["1e0"]] });
     const config = new DynamicConfig({
       key: crypto.randomUUID(),
       client,
@@ -368,7 +369,7 @@ describe("DynamicConfig.saturation-retry", () => {
       applied: false,
       current: { count: 1 },
     });
-    expect(invokeScript.mock.calls.slice(1).map((call) => call[1].args)).toEqual([
+    expect(invokeScript.mock.calls.map((call) => call[1].args)).toEqual([
       ["1", "count", "1", "1", "count", "2"],
       ["1", "count", "1", "1.0", "count", "2"],
       ["1", "count", "0", "", "count", "2"],

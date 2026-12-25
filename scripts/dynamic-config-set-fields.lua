@@ -12,6 +12,13 @@ assert(#ARGV % 2 == 0, 'ARGV must contain field/value pairs (even length)')
 -- HSET all fields at once
 redis.call('HSET', KEYS[1], unpack(ARGV))
 
+-- A stored field no longer lacks a saved value: remove its marker.
+local markers = {}
+for i = 1, #ARGV, 2 do
+  markers[#markers + 1] = '__no-saved-value:' .. ARGV[i]
+end
+redis.call('HDEL', KEYS[1], unpack(markers))
+
 -- PUBLISH per field so subscribers get real-time updates
 local numArgs = #ARGV
 for i = 1, numArgs, 2 do

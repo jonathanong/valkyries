@@ -107,7 +107,7 @@ it("rejects empty, unknown and invalid inputs on either side", async () => {
     await expect(config.setFieldsIfUnchanged(invalid, { count: 1 })).rejects.toThrow();
     await expect(config.setFieldsIfUnchanged({ count: 0 }, invalid)).rejects.toThrow();
   }
-  expect(await client.hget(config.key, "count")).toBe("0");
+  expect(await client.hget(config.key, "count")).toBeNull();
   expect(config.fields.get("count")).toBe(0);
 });
 
