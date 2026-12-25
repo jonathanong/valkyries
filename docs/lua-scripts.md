@@ -41,6 +41,8 @@ Bloom filter scripts:
 - `bloom-filter-exists-if-ready.lua`
 - `bloom-filter-mexists.lua`
 - `bloom-filter-mexists-if-ready.lua`
+- `bloom-filter-publish-building.lua`
+- `bloom-filter-publish-ready-if-unchanged.lua`
 - `bloom-filter-reserve.lua`
 
 Dynamic config scripts:

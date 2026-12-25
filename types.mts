@@ -251,6 +251,11 @@ export type ValkeyBloomFilterOptions = {
   concurrencyLimit?: number;
   /** The expansion rate for auto-growth (optional, defaults to 2) */
   expansionRate?: number;
+  /**
+   * TTL in seconds of the building key, so a rebuild that dies does not leave it behind. A rebuild
+   * that runs longer fails. The live key never inherits it. Defaults to 86,400 (1 day).
+   */
+  buildingKeyTtlSeconds?: number;
   /** Optional Valkey client. Defaults to the package cache client. */
   client?: GlideClient;
   /**

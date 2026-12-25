@@ -16,6 +16,17 @@ import { exists, existsIfReady, mexists, mexistsIfReady } from "./bloom-filter/l
 import { add, addOrThrow, addStream } from "./bloom-filter/writes.mts";
 import type { BloomFilterState } from "./bloom-filter/types.mts";
 export { LUA_UNPACK_BATCH_SIZE } from "./bloom-filter/scripts.mts";
+export {
+  bloomRebuildTokenKey,
+  invalidateBloomReadyAfterFailedAdd,
+  publishBloomReadyAfterRebuild,
+  publishBloomReadyMarkersIfUnchanged,
+} from "./bloom-filter/ready-guard.mts";
+export type {
+  InvalidateBloomReadyAfterFailedAddOptions,
+  PublishBloomReadyAfterRebuildOptions,
+  PublishBloomReadyMarkersIfUnchangedOptions,
+} from "./bloom-filter/ready-guard.mts";
 export { isBloomMissingKeyError, normalizeBloomCheckResult } from "./bloom-filter/results.mts";
 
 export class ValkeyBloomFilter {
@@ -27,6 +38,7 @@ export class ValkeyBloomFilter {
   private readonly concurrencyLimit: number;
   private readonly inflightRetryAttempts: number;
   private readonly inflightRetryDelayMs: number;
+  private readonly buildingKeyTtlSeconds: number;
   private liveKey: string;
   private buildingKey: string;
   private client: GlideClient;
@@ -39,6 +51,7 @@ export class ValkeyBloomFilter {
       expansionRate = 2,
       batchSize = 10_000,
       concurrencyLimit = 16,
+      buildingKeyTtlSeconds = 86_400,
       client = cacheValkeyClient,
       inflightRetryAttempts,
       inflightRetryDelayMs,
@@ -50,6 +63,10 @@ export class ValkeyBloomFilter {
     assert(expansionRate > 0, "expansionRate must be positive");
     assert(batchSize > 0, "batchSize must be positive");
     assert(concurrencyLimit > 0, "concurrencyLimit must be positive");
+    assert(
+      Number.isSafeInteger(buildingKeyTtlSeconds) && buildingKeyTtlSeconds > 0,
+      "buildingKeyTtlSeconds must be a positive integer",
+    );
 
     this.name = name;
     this.capacity = capacity;
@@ -57,6 +74,7 @@ export class ValkeyBloomFilter {
     this.expansionRate = expansionRate;
     this.batchSize = batchSize;
     this.concurrencyLimit = concurrencyLimit;
+    this.buildingKeyTtlSeconds = buildingKeyTtlSeconds;
     this.inflightRetryAttempts = inflightRetryAttempts ?? config.inflight_retry_attempts;
     this.inflightRetryDelayMs = inflightRetryDelayMs ?? config.inflight_retry_delay_ms;
     this.liveKey = `bloom-filter:${name}`;
@@ -205,6 +223,7 @@ export class ValkeyBloomFilter {
       inflightRetryDelayMs: this.inflightRetryDelayMs,
       liveKey: this.liveKey,
       buildingKey: this.buildingKey,
+      buildingKeyTtlSeconds: this.buildingKeyTtlSeconds,
       client: this.client,
     };
   }

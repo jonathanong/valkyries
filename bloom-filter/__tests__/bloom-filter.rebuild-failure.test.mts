@@ -25,8 +25,8 @@ describe("rebuildFromStream failure handling", () => {
 
     mockClient.customCommand.mockImplementation(async (args: string[]) => {
       const cmd = args[0];
-      if (cmd === "BF.MADD") {
-        const item = args[2];
+      if (cmd === "BF.INSERT") {
+        const item = args[4];
         if (item === "fail") {
           sequence.push("madd-fail");
           throw new Error("Simulated Valkey failure");

@@ -8,6 +8,7 @@ Important behavior:
 - `existsIfReady()` and `mexistsIfReady()` also require an external ready marker.
 - `add()` writes to the live key and to the building key when a rebuild is active.
 - `rebuildFromStream()` builds under `bloom-filter:{name}:building` and renames it over the live key.
+- The building key expires, so a rebuild that dies does not leave it behind. The live key never inherits that expiry.
 
 Large Lua-backed calls are clamped to `LUA_UNPACK_BATCH_SIZE` to avoid Valkey Lua argument limits.
 
@@ -41,6 +42,7 @@ type ValkeyBloomFilterOptions = {
   batchSize?: number;
   concurrencyLimit?: number;
   expansionRate?: number;
+  buildingKeyTtlSeconds?: number;
   inflightRetryAttempts?: number;
   inflightRetryDelayMs?: number;
   client?: GlideClient;
@@ -53,11 +55,12 @@ type ValkeyBloomFilterOptions = {
 - `batchSize`: write/read chunk size. Defaults to `10_000`; Lua paths clamp large chunks internally.
 - `concurrencyLimit`: maximum number of write chunks in flight at once. Defaults to `16`.
 - `expansionRate`: Bloom filter expansion rate. Defaults to `2`.
+- `buildingKeyTtlSeconds`: TTL of the building key. Defaults to `86_400` (1 day). It must exceed the longest rebuild: a rebuild that outlives it fails instead of publishing a partial filter.
 - `inflightRetryAttempts`: maximum attempts for a locally rejected, saturated Valkey request. Defaults to `VALKEY_INFLIGHT_RETRY_ATTEMPTS` or `3`.
 - `inflightRetryDelayMs`: minimum delay between saturation retry attempts. Defaults to `VALKEY_INFLIGHT_RETRY_DELAY_MS` or `1000`; actual retry delays are jittered up to five times this value.
 - `client`: optional `@valkey/valkey-glide` client. Defaults to the package cache client.
 
-The constructor throws when `name` is empty, `capacity` is not positive, `errorRate` is not between `0` and `1`, `expansionRate` is not positive, `batchSize` is not positive, or `concurrencyLimit` is not positive.
+The constructor throws when `name` is empty, `capacity` is not positive, `errorRate` is not between `0` and `1`, `expansionRate` is not positive, `batchSize` is not positive, `concurrencyLimit` is not positive, or `buildingKeyTtlSeconds` is not a positive integer.
 
 ## `ensureExists(capacity?)`
 
@@ -150,6 +153,48 @@ filter.rebuildFromStream(
 ```
 
 Rebuilds from streamed batches. `capacityOverride` is useful when the live row count is known at rebuild time.
+
+Do not run two rebuilds of one filter at once: they share the building key. The one whose building key is taken fails, but the other can publish a filter that misses items. Serialize them in the caller.
+
+## Ready markers and failed adds
+
+A rebuild misses an item when the item's `addOrThrow()` fails after the rebuild has read the source. Marking the filter ready would then report a stored item as absent. These functions prevent that. A rebuild stores a random token before it reads the source, a failed add unlinks the token, and the markers are published only if the token is unchanged.
+
+```ts
+import {
+  bloomRebuildTokenKey,
+  invalidateBloomReadyAfterFailedAdd,
+  publishBloomReadyAfterRebuild,
+} from "valkyries/bloom-filter";
+
+const readyKey = "bloom-filter:users:ready";
+const tokenKey = bloomRebuildTokenKey(readyKey);
+
+await publishBloomReadyAfterRebuild({
+  tokenKey,
+  readyKeys: [readyKey],
+  rebuild: () => filter.rebuildFromStream(readAllUserIds()),
+  requestRebuild: () => enqueueRebuild("users"),
+});
+
+try {
+  await filter.addOrThrow([userId]);
+} catch (error) {
+  reportError(error);
+  await invalidateBloomReadyAfterFailedAdd({
+    readyKey,
+    tokenKey,
+    requestRebuild: () => enqueueRebuild("users"),
+  });
+}
+```
+
+- `requestRebuild` must cause a rebuild that starts after the call, even when one is already running. A queue that drops the request because a rebuild is active would leave the filter unready.
+- Each function takes an optional `client`, which defaults to the package cache client. Pass the client the filter uses.
+- `publishBloomReadyAfterRebuild()` accepts `value` (default `"1"`), `ttlSeconds` for the markers (default: no expiry) and `tokenTtlSeconds` (default: 7 days, which must exceed the longest rebuild). It throws when Valkey or `rebuild` fails.
+- `invalidateBloomReadyAfterFailedAdd()` requests a rebuild only if the marker or token existed, or if the unlink failed. It never throws: errors go to the handler set with `setValkeyErrorHandler()`.
+- `publishBloomReadyMarkersIfUnchanged({ guardKey, expected, readyKeys, value?, ttlSeconds?, unlinkGuard?, client? })` is the atomic step on its own, for callers that guard with their own value, such as a generation counter. Pass `"0"` as `expected` for an absent guard. It resolves to whether the markers were published.
+- With Valkey Cluster, the guard and all ready keys must share a hash slot.
 
 ## `delete()`
 

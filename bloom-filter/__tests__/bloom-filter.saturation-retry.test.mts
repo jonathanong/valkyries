@@ -121,14 +121,17 @@ describe("ValkeyBloomFilter saturation retries", () => {
     expect(invokeScript).toHaveBeenCalledTimes(3);
   });
 
-  it("retries rebuild commands independently, including BF.MADD and RENAME", async () => {
-    const invokeScript = vi.fn().mockResolvedValue(1);
+  it("retries rebuild commands independently, including the batch insert and the final rename", async () => {
+    const invokeScript = vi
+      .fn()
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(saturationError())
+      .mockResolvedValueOnce(1);
     const customCommand = vi
       .fn()
       .mockRejectedValueOnce(saturationError())
       .mockResolvedValueOnce([1]);
-    const rename = vi.fn().mockRejectedValueOnce(saturationError()).mockResolvedValueOnce("OK");
-    const filter = makeFilter({ invokeScript, customCommand, rename } as unknown as GlideClient);
+    const filter = makeFilter({ invokeScript, customCommand } as unknown as GlideClient);
 
     await settle(
       filter.rebuildFromStream(
@@ -139,7 +142,7 @@ describe("ValkeyBloomFilter saturation retries", () => {
     );
 
     expect(customCommand).toHaveBeenCalledTimes(2);
-    expect(rename).toHaveBeenCalledTimes(2);
+    expect(invokeScript).toHaveBeenCalledTimes(3);
   });
 
   it("retries ensure, readiness, and deletion command boundaries", async () => {

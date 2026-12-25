@@ -174,9 +174,9 @@ describe("lua scripts", () => {
       expect(
         await cacheValkeyClient.invokeScript(scriptRegistry.bloomFilterReserve, {
           keys: [buildingKey],
-          args: ["0.01", "100", "2"],
+          args: ["0.01", "100", "2", "500"],
         }),
-      ).toEqual("OK");
+      ).toBe(1);
 
       expect(
         await cacheValkeyClient.invokeScript(scriptRegistry.bloomFilterAdd, {
