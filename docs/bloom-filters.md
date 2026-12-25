@@ -196,7 +196,7 @@ try {
 - `invalidateBloomReadyAfterFailedAdd()` unlinks every key in `readyKeys`: pass each marker that covers the items that were not added. It requests a rebuild only if a marker or the token existed, or if the unlink failed. It never throws: errors go to the handler set with `setValkeyErrorHandler()`, and the resolved `status` names the step that failed, with its `error`.
   - `"done"`: nothing is left to do.
   - `"unlink-failed"`: the markers may still be set, so `existsIfReady()` can report a stored item as absent, and a running rebuild can still publish its markers. To retry, `UNLINK` the ready keys and the token, then request a rebuild even if the retry removes 0 keys, because the failed attempt may have removed them. A rebuild was also requested once, without waiting for it.
-  - `"rebuild-request-failed"`: the filter is unready and stays so until a rebuild is requested. Retry only the request.
+  - `"rebuild-request-failed"`: the filter is unready, and stays so until a requested rebuild completes and publishes its markers. Retry only the request.
   - Only saturation errors are retried inside the call. A longer retry, and its timing, belongs to the caller.
 - `publishBloomReadyMarkersIfUnchanged({ guardKey, expected, readyKeys, value?, ttlSeconds?, unlinkGuard?, client? })` is the atomic step on its own, for callers that guard with their own value, such as a generation counter. Pass `"0"` as `expected` for an absent guard. It resolves to whether the markers were published.
 - With Valkey Cluster, the guard and all ready keys must share a hash slot.

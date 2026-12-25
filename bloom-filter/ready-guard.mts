@@ -52,8 +52,8 @@ export type InvalidateBloomReadyAfterFailedAddOptions = {
 };
 
 /**
- * What a failed add still needs. Until `unlink-failed` is resolved the filter can report a stored
- * item as absent; until `rebuild-request-failed` is, it stays unready.
+ * What a failed add still needs. After `unlink-failed` the filter can report a stored item as absent.
+ * After `rebuild-request-failed` it is unready, with no rebuild requested to make it ready again.
  */
 export type BloomInvalidationResult =
   | { status: "done" }
