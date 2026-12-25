@@ -104,7 +104,7 @@ For each field the loader has no saved value for, the hash gets an entry named `
 
 Versions up to 0.19 wrote every default into the hash. Those entries are ordinary values now: they win over the saved value and over a changed default until the hash is cleared.
 
-Older processes write defaults again whenever they start or refresh, and they do not remove markers. Clear the hash (`DEL dynamic-config:{key}`) after the last older process is gone. A config with `loadMissingFields` restores its saved values at the next refresh. Every value that is only in Valkey, including all of them without a loader, is lost, so write those again afterwards, or delete just the fields that hold old defaults with `HDEL`.
+Older processes write defaults again whenever they start or refresh, and they do not remove markers. Clear the hash (`DEL dynamic-config:{key}`) after the last older process is gone. A config with `loadMissingFields` restores its saved values at the next refresh. Every value that is only in Valkey, including all of them without a loader, is lost, so write those again afterwards, or delete each old-default field and its corresponding `__no-saved-value:{name}` marker with `HDEL`.
 
 ## Public Properties
 
