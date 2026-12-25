@@ -80,15 +80,15 @@ describe("lua scripts", () => {
         scriptRegistry.cacheDeleteWithInvalidation,
         {
           keys: [...cacheKeys, ...invalidationKeys],
-          args: ["2", "30"],
+          args: ["2", "30", "token-1"],
         },
       );
 
       expect(Number(result)).toBe(2);
       expect(await cacheValkeyClient.get(cacheKeys[0]!)).toBeNull();
       expect(await cacheValkeyClient.get(cacheKeys[1]!)).toBeNull();
-      expect(await cacheValkeyClient.get(invalidationKeys[0]!)).toEqual("1");
-      expect(await cacheValkeyClient.get(invalidationKeys[1]!)).toEqual("1");
+      expect(await cacheValkeyClient.get(invalidationKeys[0]!)).toEqual("token-1");
+      expect(await cacheValkeyClient.get(invalidationKeys[1]!)).toEqual("token-1");
       await expectPositiveTtlSeconds(invalidationKeys[0]!, 30);
       await expectPositiveTtlSeconds(invalidationKeys[1]!, 30);
     } finally {
@@ -108,11 +108,11 @@ describe("lua scripts", () => {
       await cacheValkeyClient.customCommand(["BF.ADD", bloomKey, `${id}-hit`]);
 
       const hit = await cacheValkeyClient.invokeScript(scriptRegistry.getValueWithTtl, {
-        keys: [hitKey],
+        keys: [hitKey, `${hitKey}:invalidated`],
         args: [bloomKey],
       });
       const miss = await cacheValkeyClient.invokeScript(scriptRegistry.getValueWithTtl, {
-        keys: [missKey],
+        keys: [missKey, `${missKey}:invalidated`],
         args: [bloomKey],
       });
       const batch = await cacheValkeyClient.invokeScript(scriptRegistry.getValuesWithTtl, {
@@ -133,6 +133,23 @@ describe("lua scripts", () => {
       expect(batchResult.slice(2)).toEqual([0, null, -2, 1]);
     } finally {
       await unlink([hitKey, missKey, bloomKey]);
+    }
+  });
+
+  it("returns the invalidation token on a cache miss", async () => {
+    const key = `cache:lua:{${uniqueId("cache-token")}}`;
+    const markerKey = `${key}:invalidated`;
+    const read = () =>
+      cacheValkeyClient.invokeScript(scriptRegistry.getValueWithTtl, {
+        keys: [key, markerKey],
+        args: [""],
+      });
+    try {
+      expect(await read()).toEqual([null, -2, 0, null]);
+      await cacheValkeyClient.set(markerKey, "token-1");
+      expect(await read()).toEqual([null, -2, 0, "token-1"]);
+    } finally {
+      await unlink([markerKey]);
     }
   });
 

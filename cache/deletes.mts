@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { GlideClient } from "@valkey/valkey-glide";
 import type { ValkeyCache } from "../cache.mts";
 import { cacheValkeyClient } from "../clients.mts";
@@ -9,6 +10,7 @@ import {
   INVALIDATION_MARKER_TTL_SECONDS,
   cacheDeleteWithInvalidationScript,
 } from "./constants.mts";
+import { recordPrefixInvalidation } from "./in-flight-loads.mts";
 import { ValkeyCacheMutations } from "./mutations.mts";
 
 export type ValkeyCacheDeleteFromCachesEntry<K = any> = {
@@ -44,6 +46,7 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
     }
 
     if (keyArray.length === 0) return 0;
+    this.inFlightLoads.forget(serializedKeys);
     // eslint-disable-next-line unicorn/no-new-array
     const invalidationKeys = new Array(serializedKeys.length);
     for (let i = 0; i < serializedKeys.length; i++) {
@@ -51,8 +54,10 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
     }
     const result = await this.client.invokeScript(cacheDeleteWithInvalidationScript, {
       keys: [...keyArray, ...invalidationKeys],
-      args: [String(keyArray.length), String(INVALIDATION_MARKER_TTL_SECONDS)],
+      args: [String(keyArray.length), String(INVALIDATION_MARKER_TTL_SECONDS), randomUUID()],
     });
+    // Again, for loads that started while the script ran and may have read before the delete.
+    this.inFlightLoads.forget(serializedKeys);
     const count = normalizeCountResult(result);
     emitValkeyEvent("cache:delete", { cacheName: this.prefix, keys: serializedKeys });
     return count;
@@ -98,6 +103,7 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
         if (serialized !== null) serializedKeys.push(serialized);
       }
       if (serializedKeys.length === 0) continue;
+      entry.cache.inFlightLoads.forget(serializedKeys);
 
       const group = groups.get(entry.cache.client);
       const serializedEntry = {
@@ -164,6 +170,7 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
       (prefix): prefix is string => typeof prefix === "string",
     );
     if (uniquePrefixes.length === 0) return;
+    recordPrefixInvalidation();
 
     await deleteKeysWithLiteralPrefixes(
       client,
@@ -172,6 +179,8 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
         prefix ? `${CACHE_NAMESPACE}:${prefix}:` : `${CACHE_NAMESPACE}:`,
       ),
     );
+    // Again, for loads that started during the scan.
+    recordPrefixInvalidation();
     for (const prefix of uniquePrefixes) {
       emitValkeyEvent("cache:invalidate", { cacheName: prefix });
     }
@@ -192,10 +201,11 @@ export class ValkeyCacheDeletes<K = string> extends ValkeyCacheMutations<K> {
 
     const result = await client.invokeScript(cacheDeleteWithInvalidationScript, {
       keys: [...cacheKeys, ...invalidationKeys],
-      args: [String(cacheKeys.length), String(INVALIDATION_MARKER_TTL_SECONDS)],
+      args: [String(cacheKeys.length), String(INVALIDATION_MARKER_TTL_SECONDS), randomUUID()],
     });
 
     for (const entry of entries) {
+      entry.cache.inFlightLoads.forget(entry.serializedKeys);
       emitValkeyEvent("cache:delete", {
         cacheName: entry.cache.prefix,
         keys: entry.serializedKeys,

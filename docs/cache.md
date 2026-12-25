@@ -106,6 +106,22 @@ Behavior:
 - `undefined` from `fn` is normalized to `null`.
 - Miss results are written asynchronously when no invalidation marker is present.
 - Stale hits can trigger asynchronous refresh-ahead.
+- Concurrent misses for the same key share one `fn(key)` call. See [Shared loads](#shared-loads).
+
+### Shared loads
+
+When several callers miss the same serialized key on one `ValkeyCache` instance, the first runs `fn(key)` and the others wait for its result. The load is shared by key, not by `fn`, so every function wrapped by one instance must return the same value for a key.
+
+- The load stops being shared once it settles. A rejection reaches every waiter and is not cached.
+- Waiters receive the same object. Copy it before changing it.
+- `fn` runs in the first caller's async context. If it uses that caller's `AbortSignal`, aborting it rejects every waiter.
+- Give `fn` a timeout. While a load hangs, misses for its key in the next 60 seconds wait for it too.
+- `fn` must not read its own key through the same instance's `cacheGetByAny`: it would wait for itself.
+- A call made after `delete()` or `ValkeyCache.deleteFromCaches()` resolves never joins a load that started before it, also when another process made the delete. Deletes made by processes still running valkyries 0.18.0 or older are the exception: they all write the same marker, so two of them within 60 seconds cannot be told apart. A delete made by another process is also missed if Valkey evicts its marker, which lives for 60 seconds, before that time.
+- `invalidate()` and `ValkeyCache.invalidateMany()` do the same within their own process only. They write no marker, so a call in another process can still join a load that was already running there.
+- When the Valkey read fails and `fallbackOnReadError` is on, the fallback calls share a load too, so a Valkey outage does not send every request to the source. These callers cannot see deletes made by other processes, so they can receive a value read just before one. Deletes made through the same instance still apply.
+- `cacheGetByAnyBatch()` and stale refreshes neither join nor start a shared load.
+- Loads are not shared between processes or instances.
 
 ## `cacheGetByAnyBatch(batchFn)`
 

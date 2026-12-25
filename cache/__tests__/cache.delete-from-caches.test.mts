@@ -60,7 +60,7 @@ describe("ValkeyCache.deleteFromCaches", () => {
           "cache:numeric-delete:invalidation:{numeric:7}",
           "cache:text-delete:invalidation:{mixedcase}",
         ],
-        args: ["2", "60"],
+        args: ["2", "60", expect.any(String)],
       });
       expect(events).toEqual([
         { cacheName: "numeric-delete", keys: ["numeric:7"] },

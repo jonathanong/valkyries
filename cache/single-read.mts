@@ -20,9 +20,13 @@ export abstract class ValkeyCacheSingleRead<K = string> extends ValkeyCacheStale
         } catch (error) {
           this.handleReadError(error);
           misses = 1;
-          return (await fn(key)) ?? null;
+          return await this.inFlightLoads.share(
+            serializedKey,
+            undefined,
+            async () => (await fn(key)) ?? null,
+          );
         }
-        const { value: cached, ttlSecondsRemaining, bloomMiss } = entry;
+        const { value: cached, ttlSecondsRemaining, bloomMiss, invalidationToken } = entry;
         if (bloomMiss) {
           bloomMisses = 1;
           return null;
@@ -38,19 +42,28 @@ export abstract class ValkeyCacheSingleRead<K = string> extends ValkeyCacheStale
           return null;
         }
         misses = 1;
-        const result = await fn(key);
-        if (result === undefined || result === null) {
-          this.setBySerializedKeyIfNotInvalidated(serializedKey, null, this.nullTtl).catch(
-            handleValkeyError,
-          );
-          return null;
-        }
-        this.setBySerializedKeyIfNotInvalidated(serializedKey, result).catch(handleValkeyError);
-        return result;
+        return await this.inFlightLoads.share(serializedKey, invalidationToken, () =>
+          this.loadMiss(serializedKey, () => fn(key)),
+        );
       } finally {
         this.trackSingleRead(start, hits, misses, bloomMisses, serializedKey);
       }
     };
+  }
+
+  private async loadMiss<T>(
+    serializedKey: string,
+    fetchValue: () => Promise<T | null | undefined>,
+  ): Promise<T | null> {
+    const result = await fetchValue();
+    if (result === undefined || result === null) {
+      this.setBySerializedKeyIfNotInvalidated(serializedKey, null, this.nullTtl).catch(
+        handleValkeyError,
+      );
+      return null;
+    }
+    this.setBySerializedKeyIfNotInvalidated(serializedKey, result).catch(handleValkeyError);
+    return result;
   }
 
   invalidateCacheGetByAny(...keys: K[]) {

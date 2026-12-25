@@ -8,6 +8,7 @@ import { normalizeTtlResult } from "../utils.mts";
 import { decodeValue, serializeValue } from "../cache-utils.mts";
 import type { ValkeyBloomFilter } from "../bloom-filter.mts";
 import { CACHE_NAMESPACE, getValuesWithTtlScript, getValueWithTtlScript } from "./constants.mts";
+import { InFlightLoads } from "./in-flight-loads.mts";
 import { retrySaturationError } from "../retry.mts";
 import { config } from "../config.mts";
 
@@ -16,6 +17,8 @@ export type CacheEntry = {
   ttlSecondsRemaining: number | null;
   bloomMiss: boolean;
 };
+
+export type SingleCacheEntry = CacheEntry & { invalidationToken: string | null };
 
 export abstract class ValkeyCacheCore<K = string> {
   prefix: string;
@@ -29,6 +32,7 @@ export abstract class ValkeyCacheCore<K = string> {
   protected bloomFilter?: ValkeyBloomFilter;
   protected bloomFilterEnabled?: () => boolean;
   protected refreshPromises: Map<string, Promise<void>>;
+  protected inFlightLoads = new InFlightLoads();
   protected keySerializer: (key: K) => string;
   protected client: GlideClient;
   protected inflightRetryAttempts: number;
@@ -178,14 +182,14 @@ export abstract class ValkeyCacheCore<K = string> {
     return `${CACHE_NAMESPACE}:${this.prefix}:invalidation:{${serializedKey}}`;
   }
 
-  protected async getValueWithTtl(serializedKey: string): Promise<CacheEntry> {
+  protected async getValueWithTtl(serializedKey: string): Promise<SingleCacheEntry> {
     const cacheKey = this.getSerializedCacheKey(serializedKey);
     const bloomEnabled = this.bloomFilterEnabled?.() ?? true;
     const bloomFilterKey = bloomEnabled ? (this.bloomFilter?.getKey() ?? "") : "";
     const scriptResult = await retrySaturationError(
       () =>
         this.client.invokeScript(getValueWithTtlScript, {
-          keys: [cacheKey],
+          keys: [cacheKey, this.getSerializedInvalidationKey(serializedKey)],
           args: [bloomFilterKey],
           decoder: Decoder.Bytes,
         }),
@@ -196,9 +200,18 @@ export abstract class ValkeyCacheCore<K = string> {
       ? normalizeTtlResult(scriptResult[1])
       : null;
     const bloomMiss = Number(Array.isArray(scriptResult) ? (scriptResult[2] ?? 0) : 0);
-    if (bloomMiss === 1) return { value: null, ttlSecondsRemaining: null, bloomMiss: true };
+    const tokenRaw = Array.isArray(scriptResult) ? (scriptResult[3] as GlideString | null) : null;
+    const invalidationToken = tokenRaw == null ? null : tokenRaw.toString();
+    if (bloomMiss === 1) {
+      return { value: null, ttlSecondsRemaining: null, bloomMiss: true, invalidationToken };
+    }
     const value = await this.decode(serializedKey, valueRaw);
-    return { value, ttlSecondsRemaining: ttlSecondsRemaining ?? null, bloomMiss: false };
+    return {
+      value,
+      ttlSecondsRemaining: ttlSecondsRemaining ?? null,
+      bloomMiss: false,
+      invalidationToken,
+    };
   }
 
   protected async getValuesWithTtl(serializedKeys: string[]): Promise<CacheEntry[]> {
