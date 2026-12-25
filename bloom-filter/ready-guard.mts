@@ -41,7 +41,8 @@ export type PublishBloomReadyAfterRebuildOptions = BloomReadyMarkers & {
 };
 
 export type InvalidateBloomReadyAfterFailedAddOptions = {
-  readyKey: string;
+  /** Every marker that covers the items that were not added. */
+  readyKeys: string[];
   /** The same token key that the rebuild uses. */
   tokenKey: string;
   /** Asks for another rebuild, which must still run when one is already running. */
@@ -102,15 +103,15 @@ export async function publishBloomReadyAfterRebuild(
 }
 
 /**
- * Call after `addOrThrow()` fails. Unlinks the ready marker and the token of any running rebuild,
- * then calls `requestRebuild` if either existed. It is one `UNLINK`, which Valkey still accepts when
+ * Call after `addOrThrow()` fails. Unlinks the ready markers and the token of any running rebuild,
+ * then calls `requestRebuild` if any of them existed. It is one `UNLINK`, which Valkey still accepts when
  * it is out of memory and refuses the writes that made the add fail. If the unlink fails, the
  * rebuild is requested without waiting for it. Never throws: errors go to the Valkey error handler.
  */
 export async function invalidateBloomReadyAfterFailedAdd(
   options: InvalidateBloomReadyAfterFailedAddOptions,
 ): Promise<void> {
-  const { client = cacheValkeyClient, readyKey, tokenKey } = options;
+  const { client = cacheValkeyClient, readyKeys, tokenKey } = options;
   const requestRebuild = async () => {
     try {
       await options.requestRebuild();
@@ -119,7 +120,7 @@ export async function invalidateBloomReadyAfterFailedAdd(
     }
   };
   try {
-    const removed = await retrySaturationError(() => client.unlink([readyKey, tokenKey]));
+    const removed = await retrySaturationError(() => client.unlink([...readyKeys, tokenKey]));
     if (removed > 0) await requestRebuild();
   } catch (error) {
     report(error);

@@ -61,7 +61,7 @@ describe("publishBloomReadyAfterRebuild", () => {
       readyKeys: [readyKey],
       rebuild: () =>
         invalidateBloomReadyAfterFailedAdd({
-          readyKey,
+          readyKeys: [readyKey],
           tokenKey,
           requestRebuild: requestAfterFailedAdd,
         }),
@@ -134,19 +134,25 @@ describe("publishBloomReadyMarkersIfUnchanged", () => {
         readyKeys: [readyKey],
       }),
     ).toBe(true);
+    expect(await cacheValkeyClient.get(readyKey)).toBe("1");
   });
 });
 
 describe("invalidateBloomReadyAfterFailedAdd", () => {
-  it("unlinks a published marker and requests a rebuild", async () => {
+  it("unlinks every given marker and requests one rebuild", async () => {
     await cacheValkeyClient.set(readyKey, "1");
-    await invalidateBloomReadyAfterFailedAdd({ readyKey, tokenKey, requestRebuild });
-    expect(await cacheValkeyClient.exists([readyKey])).toBe(0);
+    await cacheValkeyClient.set(secondReadyKey, "1");
+    await invalidateBloomReadyAfterFailedAdd({
+      readyKeys: [readyKey, secondReadyKey],
+      tokenKey,
+      requestRebuild,
+    });
+    expect(await cacheValkeyClient.exists([readyKey, secondReadyKey])).toBe(0);
     expect(requestRebuild).toHaveBeenCalledOnce();
   });
 
   it("requests nothing when the filter was never ready and no rebuild is running", async () => {
-    await invalidateBloomReadyAfterFailedAdd({ readyKey, tokenKey, requestRebuild });
+    await invalidateBloomReadyAfterFailedAdd({ readyKeys: [readyKey], tokenKey, requestRebuild });
     expect(requestRebuild).not.toHaveBeenCalled();
   });
 
@@ -154,7 +160,12 @@ describe("invalidateBloomReadyAfterFailedAdd", () => {
     const error = new Error("unlink failed");
     const client = { unlink: vi.fn().mockRejectedValue(error) } as unknown as GlideClient;
     requestRebuild.mockReturnValue(new Promise(() => {}));
-    await invalidateBloomReadyAfterFailedAdd({ readyKey, tokenKey, requestRebuild, client });
+    await invalidateBloomReadyAfterFailedAdd({
+      readyKeys: [readyKey],
+      tokenKey,
+      requestRebuild,
+      client,
+    });
     expect(requestRebuild).toHaveBeenCalledOnce();
     expect(onError).toHaveBeenCalledExactlyOnceWith(error);
   });
@@ -163,7 +174,7 @@ describe("invalidateBloomReadyAfterFailedAdd", () => {
     const error = new Error("queue failed");
     await cacheValkeyClient.set(readyKey, "1");
     requestRebuild.mockRejectedValue(error);
-    await invalidateBloomReadyAfterFailedAdd({ readyKey, tokenKey, requestRebuild });
+    await invalidateBloomReadyAfterFailedAdd({ readyKeys: [readyKey], tokenKey, requestRebuild });
     expect(onError).toHaveBeenCalledExactlyOnceWith(error);
   });
 
@@ -176,7 +187,12 @@ describe("invalidateBloomReadyAfterFailedAdd", () => {
       unlink: vi.fn().mockRejectedValue(new Error("unlink failed")),
     } as unknown as GlideClient;
     try {
-      await invalidateBloomReadyAfterFailedAdd({ readyKey, tokenKey, requestRebuild, client });
+      await invalidateBloomReadyAfterFailedAdd({
+        readyKeys: [readyKey],
+        tokenKey,
+        requestRebuild,
+        client,
+      });
       expect(requestRebuild).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledOnce();
     } finally {

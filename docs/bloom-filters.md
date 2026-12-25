@@ -158,7 +158,7 @@ Do not run two rebuilds of one filter at once: they share the building key. The 
 
 ## Ready markers and failed adds
 
-A rebuild misses an item when the item's `addOrThrow()` fails after the rebuild has read the source. Marking the filter ready would then report a stored item as absent. These functions prevent that. A rebuild stores a random token before it reads the source, a failed add unlinks the token, and the markers are published only if the token is unchanged.
+A rebuild misses an item when the item's `addOrThrow()` fails after the rebuild has read the source. Marking the filter ready would then report a stored item as absent. These functions prevent that. `publishBloomReadyAfterRebuild()` stores a random token before it calls `rebuild`, `invalidateBloomReadyAfterFailedAdd()` unlinks the token, and the markers are published only if the token is unchanged. A direct call to `rebuild()` or `rebuildFromStream()` stores no token, so it is not guarded.
 
 ```ts
 import {
@@ -182,7 +182,7 @@ try {
 } catch (error) {
   reportError(error);
   await invalidateBloomReadyAfterFailedAdd({
-    readyKey,
+    readyKeys: [readyKey],
     tokenKey,
     requestRebuild: () => enqueueRebuild("users"),
   });
@@ -192,7 +192,7 @@ try {
 - `requestRebuild` must cause a rebuild that starts after the call, even when one is already running. A queue that drops the request because a rebuild is active would leave the filter unready.
 - Each function takes an optional `client`, which defaults to the package cache client. Pass the client the filter uses.
 - `publishBloomReadyAfterRebuild()` accepts `value` (default `"1"`), `ttlSeconds` for the markers (default: no expiry) and `tokenTtlSeconds` (default: 7 days, which must exceed the longest rebuild). It throws when Valkey or `rebuild` fails.
-- `invalidateBloomReadyAfterFailedAdd()` requests a rebuild only if the marker or token existed, or if the unlink failed. It never throws: errors go to the handler set with `setValkeyErrorHandler()`.
+- `invalidateBloomReadyAfterFailedAdd()` unlinks every key in `readyKeys`: pass each marker that covers the items that were not added. It requests a rebuild only if a marker or the token existed, or if the unlink failed. It never throws: errors go to the handler set with `setValkeyErrorHandler()`.
 - `publishBloomReadyMarkersIfUnchanged({ guardKey, expected, readyKeys, value?, ttlSeconds?, unlinkGuard?, client? })` is the atomic step on its own, for callers that guard with their own value, such as a generation counter. Pass `"0"` as `expected` for an absent guard. It resolves to whether the markers were published.
 - With Valkey Cluster, the guard and all ready keys must share a hash slot.
 
