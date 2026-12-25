@@ -32,7 +32,7 @@ async function processBatch(state: BloomFilterState, batch: string[]): Promise<v
 
   // We process chunks with a fixed concurrency limit to avoid overloading the client/network.
   // We must also wait for all in-flight commands in a concurrent set to settle before
-  // potentially cleaning up or throwing, ensuring no "late" writes recreate the buildingKey.
+  // cleaning up or throwing, so that no late write lands in a later rebuild's building key.
   for (const { start, slice } of concurrentSlices(chunks, state.concurrencyLimit)) {
     const settled = await Promise.allSettled(
       slice.map((chunk) =>

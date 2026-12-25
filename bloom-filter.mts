@@ -23,6 +23,7 @@ export {
   publishBloomReadyMarkersIfUnchanged,
 } from "./bloom-filter/ready-guard.mts";
 export type {
+  BloomInvalidationResult,
   InvalidateBloomReadyAfterFailedAddOptions,
   PublishBloomReadyAfterRebuildOptions,
   PublishBloomReadyMarkersIfUnchangedOptions,

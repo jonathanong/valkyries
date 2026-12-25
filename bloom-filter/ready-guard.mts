@@ -51,6 +51,15 @@ export type InvalidateBloomReadyAfterFailedAddOptions = {
   client?: GlideClient;
 };
 
+/**
+ * What a failed add still needs. Until `unlink-failed` is resolved the filter can report a stored
+ * item as absent; until `rebuild-request-failed` is, it stays unready.
+ */
+export type BloomInvalidationResult =
+  | { status: "done" }
+  | { status: "unlink-failed"; error: unknown }
+  | { status: "rebuild-request-failed"; error: unknown };
+
 export function bloomRebuildTokenKey(readyKey: string): string {
   return `${readyKey}:rebuild-token`;
 }
@@ -106,25 +115,29 @@ export async function publishBloomReadyAfterRebuild(
  * Call after `addOrThrow()` fails. Unlinks the ready markers and the token of any running rebuild,
  * then calls `requestRebuild` if any of them existed. It is one `UNLINK`, which Valkey still accepts when
  * it is out of memory and refuses the writes that made the add fail. If the unlink fails, the
- * rebuild is requested without waiting for it. Never throws: errors go to the Valkey error handler.
+ * rebuild is requested without waiting for it. Never throws: errors go to the Valkey error handler,
+ * and the result names the step that failed so the caller can retry it.
  */
 export async function invalidateBloomReadyAfterFailedAdd(
   options: InvalidateBloomReadyAfterFailedAddOptions,
-): Promise<void> {
+): Promise<BloomInvalidationResult> {
   const { client = cacheValkeyClient, readyKeys, tokenKey } = options;
-  const requestRebuild = async () => {
+  const requestRebuild = async (): Promise<BloomInvalidationResult> => {
     try {
       await options.requestRebuild();
+      return { status: "done" };
     } catch (error) {
       report(error);
+      return { status: "rebuild-request-failed", error };
     }
   };
   try {
     const removed = await retrySaturationError(() => client.unlink([...readyKeys, tokenKey]));
-    if (removed > 0) await requestRebuild();
+    return removed > 0 ? await requestRebuild() : { status: "done" };
   } catch (error) {
     report(error);
     void requestRebuild();
+    return { status: "unlink-failed", error };
   }
 }
 

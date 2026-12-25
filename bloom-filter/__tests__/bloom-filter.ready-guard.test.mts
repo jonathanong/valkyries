@@ -142,17 +142,20 @@ describe("invalidateBloomReadyAfterFailedAdd", () => {
   it("unlinks every given marker and requests one rebuild", async () => {
     await cacheValkeyClient.set(readyKey, "1");
     await cacheValkeyClient.set(secondReadyKey, "1");
-    await invalidateBloomReadyAfterFailedAdd({
+    const result = await invalidateBloomReadyAfterFailedAdd({
       readyKeys: [readyKey, secondReadyKey],
       tokenKey,
       requestRebuild,
     });
+    expect(result).toEqual({ status: "done" });
     expect(await cacheValkeyClient.exists([readyKey, secondReadyKey])).toBe(0);
     expect(requestRebuild).toHaveBeenCalledOnce();
   });
 
   it("requests nothing when the filter was never ready and no rebuild is running", async () => {
-    await invalidateBloomReadyAfterFailedAdd({ readyKeys: [readyKey], tokenKey, requestRebuild });
+    expect(
+      await invalidateBloomReadyAfterFailedAdd({ readyKeys: [readyKey], tokenKey, requestRebuild }),
+    ).toEqual({ status: "done" });
     expect(requestRebuild).not.toHaveBeenCalled();
   });
 
@@ -160,12 +163,13 @@ describe("invalidateBloomReadyAfterFailedAdd", () => {
     const error = new Error("unlink failed");
     const client = { unlink: vi.fn().mockRejectedValue(error) } as unknown as GlideClient;
     requestRebuild.mockReturnValue(new Promise(() => {}));
-    await invalidateBloomReadyAfterFailedAdd({
+    const result = await invalidateBloomReadyAfterFailedAdd({
       readyKeys: [readyKey],
       tokenKey,
       requestRebuild,
       client,
     });
+    expect(result).toEqual({ status: "unlink-failed", error });
     expect(requestRebuild).toHaveBeenCalledOnce();
     expect(onError).toHaveBeenCalledExactlyOnceWith(error);
   });
@@ -174,7 +178,10 @@ describe("invalidateBloomReadyAfterFailedAdd", () => {
     const error = new Error("queue failed");
     await cacheValkeyClient.set(readyKey, "1");
     requestRebuild.mockRejectedValue(error);
-    await invalidateBloomReadyAfterFailedAdd({ readyKeys: [readyKey], tokenKey, requestRebuild });
+    expect(
+      await invalidateBloomReadyAfterFailedAdd({ readyKeys: [readyKey], tokenKey, requestRebuild }),
+    ).toEqual({ status: "rebuild-request-failed", error });
+    expect(await cacheValkeyClient.exists([readyKey])).toBe(0);
     expect(onError).toHaveBeenCalledExactlyOnceWith(error);
   });
 
