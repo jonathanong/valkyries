@@ -164,14 +164,27 @@ describe("lease release", () => {
 describe("lease timers are unref'd", () => {
   it("does not add a ref'd timer that would keep the process alive", async () => {
     const key = uniqueKey("unref");
-    const refTimers = () =>
-      process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+    const handles: NodeJS.Timeout[] = [];
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const intervalSpy = vi.spyOn(globalThis, "setInterval");
+    let lease: Awaited<ReturnType<typeof acquireRenewableLease>> = null;
     try {
-      const before = refTimers();
-      const lease = await acquireRenewableLease(key, { ttlMs: 60_000, client: realClient });
-      expect(refTimers()).toBe(before);
-      await lease!.release();
+      try {
+        lease = await acquireRenewableLease(key, { ttlMs: 60_000, client: realClient });
+        for (const result of [...timeoutSpy.mock.results, ...intervalSpy.mock.results]) {
+          if (result.type === "return") handles.push(result.value);
+        }
+      } finally {
+        timeoutSpy.mockRestore();
+        intervalSpy.mockRestore();
+      }
+      expect(lease).not.toBeNull();
+      expect(handles.length).toBeGreaterThan(0);
+      for (const handle of handles) {
+        expect(handle.hasRef()).toBe(false);
+      }
     } finally {
+      await lease?.release();
       await realClient.unlink([key]);
     }
   });
