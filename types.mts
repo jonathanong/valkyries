@@ -217,8 +217,9 @@ export type DynamicConfigOptions = {
   defaultFields: Record<string, DynamicConfigField>;
   /**
    * Loads saved values for fields that Valkey does not have, for example after a flush. Return only
-   * the fields that have a saved value; the others get their default and are not asked for again.
-   * Throw instead of returning a partial result: then nothing is written, initialization rejects,
+   * the fields that have a saved value; the others get their default and are not asked for again
+   * until the hash is cleared or the field type changes.
+   * Throw instead of returning a partial result: then no value is written, initialization rejects,
    * and a refresh keeps the local values and runs again later.
    */
   loadMissingFields?: (

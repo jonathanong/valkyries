@@ -15,6 +15,7 @@ import dynamicConfigSetFields from "./scripts/dynamic-config-set-fields.lua" wit
 import dynamicConfigSetFieldsIfUnchanged from "./scripts/dynamic-config-set-fields-if-unchanged.lua" with { type: "text" };
 import getValueWithTtl from "./scripts/get-value-with-ttl.lua" with { type: "text" };
 import getValuesWithTtl from "./scripts/get-values-with-ttl.lua" with { type: "text" };
+import hgetOrSet from "./scripts/hget-or-set.lua" with { type: "text" };
 import idempotencyKeyCompleteIfCurrent from "./scripts/idempotency-key-complete-if-current.lua" with { type: "text" };
 import idempotencyKeyReleaseIfCurrent from "./scripts/idempotency-key-release-if-current.lua" with { type: "text" };
 import idempotencyKeyReserve from "./scripts/idempotency-key-reserve.lua" with { type: "text" };
@@ -43,6 +44,7 @@ export const luaSources: Readonly<Record<string, string>> = {
   "dynamic-config-set-fields-if-unchanged.lua": dynamicConfigSetFieldsIfUnchanged,
   "get-value-with-ttl.lua": getValueWithTtl,
   "get-values-with-ttl.lua": getValuesWithTtl,
+  "hget-or-set.lua": hgetOrSet,
   "idempotency-key-complete-if-current.lua": idempotencyKeyCompleteIfCurrent,
   "idempotency-key-release-if-current.lua": idempotencyKeyReleaseIfCurrent,
   "idempotency-key-reserve.lua": idempotencyKeyReserve,

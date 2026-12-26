@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dynamicConfigValkeyClient } from "../clients.mts";
 import { loadPackageScript } from "../package-scripts.mts";
 import { registerScript } from "../scripts.mts";
@@ -8,7 +9,7 @@ import type {
 } from "../types.mts";
 import type { GlideClient } from "@valkey/valkey-glide";
 import { retrySaturationError } from "../retry.mts";
-import { NO_SAVED_VALUE_PREFIX, parseField, stringifyField } from "./fields.mts";
+import { GENERATION_FIELD, NO_SAVED_VALUE_PREFIX, parseField, stringifyField } from "./fields.mts";
 
 export type DynamicConfigInflightRetryOptions = {
   attempts: number;
@@ -107,9 +108,13 @@ const fillMissingFieldsScript = registerScript(
   loadPackageScript("dynamic-config-fill-missing-fields.lua"),
 );
 
+const hgetOrSetScript = registerScript(loadPackageScript("hget-or-set.lua"));
+
 /**
  * Loads saved values for the fields that `fieldsMap` lacks and has not been asked about, writes the
  * ones that exist and marks the others. Returns `fieldsMap` with the asked fields as now stored.
+ * If the hash is cleared during the load, nothing is written, because the loaded values may be older
+ * than what was cleared. They are still returned, and the next refresh loads again.
  */
 export async function fillMissingFields({
   key,
@@ -132,11 +137,31 @@ export async function fillMissingFields({
     return marker == null || stringifyValkeyField(marker) !== type;
   });
   if (missing.length === 0) return fieldsMap;
+  // Must be known before the load starts.
+  const generation =
+    fieldsMap[GENERATION_FIELD]?.value ??
+    (await retrySaturationError(
+      () =>
+        client.invokeScript(hgetOrSetScript, {
+          keys: [key],
+          args: [GENERATION_FIELD, randomUUID()],
+        }),
+      retryOptions,
+    ));
   const saved = await loadMissingFields(missing.map(({ name }) => name));
-  const args = missing.flatMap(({ name, type }) => {
+  const loaded = missing.map(({ name, type }) => {
     const value = Object.hasOwn(saved, name) ? saved[name] : undefined;
-    return value == null ? [name, type, "0", ""] : [name, type, "1", stringifyField(type, value)];
+    return value == null ? null : stringifyField(type, value);
   });
+  const args = [
+    stringifyValkeyField(generation),
+    ...missing.flatMap(({ name, type }, i) => [
+      name,
+      type,
+      loaded[i] === null ? "0" : "1",
+      loaded[i] ?? "",
+    ]),
+  ];
   const stored = await retrySaturationError(
     () => client.invokeScript(fillMissingFieldsScript, { keys: [key], args }),
     retryOptions,
@@ -145,7 +170,9 @@ export async function fillMissingFields({
     throw new Error("Unexpected dynamic config fill result");
   }
   const filled = { ...fieldsMap };
-  for (const [i, { name }] of missing.entries()) filled[name] = { field: name, value: stored[i] };
+  for (const [i, { name }] of missing.entries()) {
+    filled[name] = { field: name, value: stored[i] ?? loaded[i] };
+  }
   return filled;
 }
 
