@@ -119,8 +119,8 @@ export class DynamicConfig {
 
   async initialize() {
     this.validateFieldTypes();
-    // Subscribe while loading, so that updates published during the load are not missed and a
-    // failed load leaves an instance that still receives updates.
+    // Subscribe while loading, so that a failed load leaves an instance that still receives updates.
+    // An update published before the client connects is missed until the next refresh.
     const subscription = this.subscribe();
     // A failed load rejects first and leaves this promise unawaited. The client reports its failure.
     subscription.catch(() => {});
