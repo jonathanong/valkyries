@@ -5,6 +5,8 @@ import bloomFilterExistsIfReady from "./scripts/bloom-filter-exists-if-ready.lua
 import bloomFilterExists from "./scripts/bloom-filter-exists.lua" with { type: "text" };
 import bloomFilterMexistsIfReady from "./scripts/bloom-filter-mexists-if-ready.lua" with { type: "text" };
 import bloomFilterMexists from "./scripts/bloom-filter-mexists.lua" with { type: "text" };
+import bloomFilterPublishBuilding from "./scripts/bloom-filter-publish-building.lua" with { type: "text" };
+import bloomFilterPublishReadyIfUnchanged from "./scripts/bloom-filter-publish-ready-if-unchanged.lua" with { type: "text" };
 import bloomFilterReserve from "./scripts/bloom-filter-reserve.lua" with { type: "text" };
 import cacheDeleteWithInvalidation from "./scripts/cache-delete-with-invalidation.lua" with { type: "text" };
 import cacheSetIfNotInvalidated from "./scripts/cache-set-if-not-invalidated.lua" with { type: "text" };
@@ -31,6 +33,8 @@ export const luaSources: Readonly<Record<string, string>> = {
   "bloom-filter-exists.lua": bloomFilterExists,
   "bloom-filter-mexists-if-ready.lua": bloomFilterMexistsIfReady,
   "bloom-filter-mexists.lua": bloomFilterMexists,
+  "bloom-filter-publish-building.lua": bloomFilterPublishBuilding,
+  "bloom-filter-publish-ready-if-unchanged.lua": bloomFilterPublishReadyIfUnchanged,
   "bloom-filter-reserve.lua": bloomFilterReserve,
   "cache-delete-with-invalidation.lua": cacheDeleteWithInvalidation,
   "cache-set-if-not-invalidated.lua": cacheSetIfNotInvalidated,

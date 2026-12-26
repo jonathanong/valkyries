@@ -11,5 +11,6 @@ export type BloomFilterState = {
   inflightRetryDelayMs: number;
   liveKey: string;
   buildingKey: string;
+  buildingKeyTtlSeconds: number;
   client: GlideClient;
 };

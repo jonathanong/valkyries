@@ -2,7 +2,11 @@ import { emitValkeyEvent } from "../events.mts";
 import { handleValkeyError } from "../errors.mts";
 import { retrySaturationError } from "../retry.mts";
 import { chunkItems, concurrentSlices } from "./batching.mts";
-import { bloomFilterEnsureExistsScript, bloomFilterReserveScript } from "./scripts.mts";
+import {
+  bloomFilterEnsureExistsScript,
+  bloomFilterPublishBuildingScript,
+  bloomFilterReserveScript,
+} from "./scripts.mts";
 import type { BloomFilterState } from "./types.mts";
 
 export async function rebuild(state: BloomFilterState, items: string[]): Promise<void> {
@@ -19,7 +23,7 @@ export async function rebuild(state: BloomFilterState, items: string[]): Promise
 
 async function processBatch(state: BloomFilterState, batch: string[]): Promise<void> {
   // ⚡ Bolt Optimization:
-  // What: Concurrent BF.MADD chunk processing
+  // What: Concurrent BF.INSERT chunk processing
   // Why: Chunks are commutative. Sending them concurrently reduces wall-clock latency via pipelining/overlap.
   // Impact: Performance improvement proportional to batch size by fanning out chunked additions.
   const chunks = Array.from(chunkItems(batch, state.batchSize));
@@ -33,7 +37,16 @@ async function processBatch(state: BloomFilterState, batch: string[]): Promise<v
     const settled = await Promise.allSettled(
       slice.map((chunk) =>
         retrySaturationError(
-          () => state.client.customCommand(["BF.MADD", state.buildingKey, ...chunk]),
+          // NOCREATE: if the building key expired or another rebuild took it, BF.MADD would create a
+          // partial filter that the final rename would publish.
+          () =>
+            state.client.customCommand([
+              "BF.INSERT",
+              state.buildingKey,
+              "NOCREATE",
+              "ITEMS",
+              ...chunk,
+            ]),
           { attempts: state.inflightRetryAttempts, delayMs: state.inflightRetryDelayMs },
         ),
       ),
@@ -76,6 +89,7 @@ export async function rebuildFromStream(
           state.errorRate.toString(),
           capacityToUse.toString(),
           state.expansionRate.toString(),
+          state.buildingKeyTtlSeconds.toString(),
         ],
       }),
     { attempts: state.inflightRetryAttempts, delayMs: state.inflightRetryDelayMs },
@@ -84,10 +98,13 @@ export async function rebuildFromStream(
     for await (const batch of batches) {
       await processBatch(state, batch);
     }
-    await retrySaturationError(() => state.client.rename(state.buildingKey, state.liveKey), {
-      attempts: state.inflightRetryAttempts,
-      delayMs: state.inflightRetryDelayMs,
-    });
+    await retrySaturationError(
+      () =>
+        state.client.invokeScript(bloomFilterPublishBuildingScript, {
+          keys: [state.buildingKey, state.liveKey],
+        }),
+      { attempts: state.inflightRetryAttempts, delayMs: state.inflightRetryDelayMs },
+    );
   } catch (error) {
     await cleanupBuildingKey(state);
     throw error;

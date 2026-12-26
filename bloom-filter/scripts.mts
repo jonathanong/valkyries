@@ -19,4 +19,11 @@ export const bloomFilterEnsureExistsScript = registerScript(
   loadPackageScript("bloom-filter-ensure-exists.lua"),
 );
 
+export const bloomFilterPublishBuildingScript = registerScript(
+  loadPackageScript("bloom-filter-publish-building.lua"),
+);
+export const bloomFilterPublishReadyIfUnchangedScript = registerScript(
+  loadPackageScript("bloom-filter-publish-ready-if-unchanged.lua"),
+);
+
 export const LUA_UNPACK_BATCH_SIZE = 5_000;
