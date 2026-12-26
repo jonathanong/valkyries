@@ -43,7 +43,11 @@ async function refreshNow(config: DynamicConfig) {
 
 async function readHash(config: DynamicConfig) {
   const entries = await client.hgetall(config.key);
-  return Object.fromEntries(entries.map(({ field, value }) => [String(field), String(value)]));
+  const hash = Object.fromEntries(
+    entries.map(({ field, value }) => [String(field), String(value)]),
+  );
+  delete hash.__generation; // Neither a value nor a marker.
+  return hash;
 }
 
 describe("dynamic-config without a loader", () => {
@@ -212,6 +216,32 @@ describe("dynamic-config loader without stored defaults", () => {
     expect(config.getFields()).toEqual({ enabled: false, limit: 3 });
   });
 
+  it.each<[string, Saved]>([
+    ["no saved value", {}],
+    ["an older saved value", { limit: 7 }],
+  ])(
+    "stores nothing from a load that read %s before a save and a hash clear",
+    async (_, staleResult) => {
+      const key = createDynamicConfigTestKey();
+      const writer = createConfig({ key });
+      await writer.waitForInitialization();
+      const saved: Saved = {};
+      const load = vi.fn<Load>(async () => saved);
+      load.mockImplementationOnce(async () => {
+        saved.limit = 9;
+        await writer.setFields({ limit: 9 });
+        await client.del([writer.key]);
+        return staleResult;
+      });
+      const config = createConfig({ key, load });
+      await config.waitForInitialization();
+      expect(await readHash(config)).toEqual({});
+
+      await refreshNow(config);
+      expect(config.getFields()).toEqual({ enabled: false, limit: 9 });
+    },
+  );
+
   it("asks for a field that a deploy adds while markers exist", async () => {
     const key = createDynamicConfigTestKey();
     const load = vi.fn<Load>(async (names): Promise<Saved> =>
@@ -248,10 +278,10 @@ describe("dynamic-config loader without stored defaults", () => {
     expect(newer.getFields()).toEqual({ enabled: false, limit: "ten" });
   });
 
-  it("rejects a declared field that uses the marker prefix", async () => {
+  it.each([NO_SAVED_LIMIT, "__generation"])("rejects a declared field named %s", async (name) => {
     const config = createConfig({
-      fieldTypes: { [NO_SAVED_LIMIT]: "string" },
-      defaultFields: { [NO_SAVED_LIMIT]: "" },
+      fieldTypes: { [name]: "string" },
+      defaultFields: { [name]: "" },
     });
 
     await expect(config.waitForInitialization()).rejects.toThrow("is reserved");

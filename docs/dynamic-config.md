@@ -57,7 +57,7 @@ type DynamicConfigOptions = {
 
 - `staleTtlSeconds`: refresh interval for local fields. Defaults to `60`.
 - `key`: logical config name. The hash key is `dynamic-config:${key}`.
-- `fieldTypes`: allowed fields and primitive types. Field names that start with `__no-saved-value:` are reserved.
+- `fieldTypes`: allowed fields and primitive types. The field name `__generation` and names that start with `__no-saved-value:` are reserved.
 - `defaultFields`: the value of each field that has no value set. Never written to Valkey.
 - `loadMissingFields`: optional loader for saved values. See [Keeping values outside Valkey](#keeping-values-outside-valkey).
 - `client`: optional `@valkey/valkey-glide` client. Defaults to the package dynamic-config client.
@@ -67,6 +67,8 @@ type DynamicConfigOptions = {
 Only Glide's local `Reached maximum inflight requests` rejection is retried. Other Valkey errors are returned immediately; a failed refresh remains eligible for the next refresh interval, and failed writes leave local fields unchanged.
 
 The constructor starts initialization immediately. Call `waitForInitialization()` before reading fields during startup. An initialization failure is always passed to the Valkey error handler, in every `NODE_ENV`, so it never surfaces as an unhandled rejection; `waitForInitialization()` still rejects with the same error.
+
+A caller that catches the rejection can keep running. After a failed first load, the refresh timer tries again every `staleTtlSeconds` and updates from pub/sub still apply; until a load succeeds, `getFields()` lacks the fields that no update has set. After a failed subscription, the timer still runs, and `subscribe()` tries the subscription again. An invalid schema, such as an unknown field type or a missing default, starts neither. Call `close()` to discard an instance whose initialization failed.
 
 Outside `NODE_ENV=test`, constructing multiple `DynamicConfig` instances with the same key throws.
 
@@ -87,13 +89,14 @@ const flags = new DynamicConfig({
 - Return only the fields that have a saved value. The others, and any that are `null`, get their default. A value that does not fit its field type throws.
 - Only restored values are written and published, so other instances apply them at once.
 - A field that another writer sets in the meantime keeps that value, so save a change in the database first and call `setFields()` after that.
-- When it throws, nothing is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval. Throw instead of returning a partial result: a field left out counts as having no saved value.
-- It does not detect a value in Valkey that differs from the saved one. If Valkey loses the hash while a save is in progress, a load that started before the save can restore the older value, or record that there is none.
+- When it throws, no value or marker is written. Initialization rejects, and a refresh keeps the local values and runs again at the next interval. Throw instead of returning a partial result: a field left out counts as having no saved value.
+- It does not detect a value in Valkey that differs from the saved one. If Valkey loses the hash between a database save and its `setFields()` call, a load that read the database before the save can restore the older value, or record that there is none, until that call.
+- If the hash is cleared while it runs, its result is used locally but not stored, because a newer value may have been cleared too. The next refresh loads again.
 - Pass it in every process that uses the key. A process without it uses the defaults for fields that no other process has restored.
 
 ### Markers
 
-For each field the loader has no saved value for, the hash gets an entry named `__no-saved-value:{name}` that holds the field type. The loader is not asked about that field again while the entry exists. Markers are never returned as fields.
+For each field the loader has no saved value for, the hash gets an entry named `__no-saved-value:{name}` that holds the field type. The loader is not asked about that field again while the entry exists. The hash also gets a `__generation` entry with a random value, which shows whether the hash was cleared during a load. Neither is ever returned as a field.
 
 - A field that a deploy adds has no marker, so its saved value is loaded. A field whose type changes is loaded again.
 - Deleting the hash deletes the markers, so the next refresh loads every saved value again.
@@ -121,7 +124,7 @@ Older processes write defaults again whenever they start or refresh, and they do
 config.waitForInitialization(): Promise<void>
 ```
 
-Waits for field validation, initial field loading, pub/sub subscription, and timer creation.
+Waits for field validation, initial field loading, pub/sub subscription, and timer creation. Loading and subscribing run at the same time, and a value that is written or published during the load is kept.
 
 The shared subscription client uses a 2-second native connection timeout and a per-attempt creation deadline (`VALKEY_SUBSCRIPTION_CREATION_TIMEOUT_MS`, default 5 seconds). A creation that rejects or reaches the deadline is retried up to `VALKEY_SUBSCRIPTION_CREATION_ATTEMPTS` total attempts (default 3), with exponential backoff starting at 1 second and capped at 5 seconds. A failure that will be retried is emitted as a Node process warning of type `ValkeySubscriptionWarning` (see `process.on("warning")`), not through the Valkey error handler, so a slow attempt followed by a successful retry never reports an error. The timeout message names the attempt and how long the deadline actually took to fire; a value well above the deadline points at event-loop starvation rather than a stalled connection. A client that finishes creation after its deadline is closed rather than retained, with a warning that gives its real creation time; a native failure that arrives after the deadline is also a warning. Only the final failure when attempts run out goes to the Valkey error handler; if shutdown stops retries, the rejection is reported once by `closeValkeyClients()` instead. Once attempts run out, the cached attempt is cleared and callers receive the last attempt's error; a later explicit call can start a new attempt. Shutdown stops further retries. Retries do not cancel an unresolved native creation operation.
 

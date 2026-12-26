@@ -67,7 +67,8 @@ export class DynamicConfig {
   private closed: boolean = false;
   private lastRefresh: number = 0;
   private isRefreshing: boolean = false;
-  private refreshUpdatedFields: Set<string> | null = null;
+  /** One set per load in flight: the fields that changed since it started, which it must not overwrite. */
+  private readonly updatedFieldsByLoad = new Set<Set<string>>();
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private localChange = Symbol();
   private readonly heldFieldCounts = new Map<string, number>();
@@ -118,27 +119,47 @@ export class DynamicConfig {
 
   async initialize() {
     this.validateFieldTypes();
-    const fieldsMap = await this.getFieldsMap();
-    // Parse every field before changing any, so that an invalid stored value changes nothing.
-    const loaded = new Map<string, DynamicConfigField>();
-    await applyFieldsFromMap({ fields: loaded, fieldsMap, fieldsConfig: this.fieldsConfig });
-
-    // Keep identity stable for callers that captured `fields` by reference.
-    // Held fields keep a value the caller already set.
-    for (const name of this.fields.keys()) {
-      if (!this.heldFieldCounts.has(name)) this.fields.delete(name);
+    // Subscribe while loading, so that updates published during the load are not missed and a
+    // failed load leaves an instance that still receives updates.
+    const subscription = this.subscribe();
+    // A failed load rejects first and leaves this promise unawaited. The client reports its failure.
+    subscription.catch(() => {});
+    try {
+      await this.loadInitialFields();
+    } finally {
+      // Also after a failed load, so that a caller that keeps running recovers.
+      if (!this.closed) this.createRefreshTimer();
     }
-    for (const [name, value] of loaded) {
-      if (this.heldFieldCounts.has(name) && this.fields.has(name)) continue;
-      this.fields.set(name, value);
-    }
+    await subscription;
+  }
 
-    // Mark initialized so the refresh timer doesn't race with initialization
-    this.lastRefresh = Date.now();
-    await this.subscribe();
-    /* v8 ignore next -- closing during the subscription await is a shutdown race guard. */
-    if (this.closed) return;
-    this.createRefreshTimer();
+  private async loadInitialFields(): Promise<void> {
+    const updatedFields = new Set<string>();
+    this.updatedFieldsByLoad.add(updatedFields);
+    try {
+      const fieldsMap = await this.getFieldsMap();
+      // Parse every field before changing any, so that an invalid stored value changes nothing.
+      const loaded = new Map<string, DynamicConfigField>();
+      await applyFieldsFromMap({ fields: loaded, fieldsMap, fieldsConfig: this.fieldsConfig });
+
+      // Keep identity stable for callers that captured `fields` by reference.
+      // Held fields and fields updated during the load keep the value they already have.
+      const keepsValue = (name: string) =>
+        this.fields.has(name) && (this.heldFieldCounts.has(name) || updatedFields.has(name));
+      for (const name of this.fields.keys()) {
+        if (!keepsValue(name)) this.fields.delete(name);
+      }
+      for (const [name, value] of loaded) {
+        if (!keepsValue(name)) this.fields.set(name, value);
+      }
+      this.lastRefresh = Date.now();
+    } finally {
+      this.updatedFieldsByLoad.delete(updatedFields);
+    }
+  }
+
+  private recordFieldUpdate(name: string): void {
+    for (const updatedFields of this.updatedFieldsByLoad) updatedFields.add(name);
   }
 
   async waitForInitialization(): Promise<void> {
@@ -246,7 +267,7 @@ export class DynamicConfig {
 
     // Record the update even when held, so a refresh in flight does not write back an
     // older stored value if the hold is released before it applies.
-    this.refreshUpdatedFields?.add(fieldName);
+    this.recordFieldUpdate(fieldName);
     if (this.heldFieldCounts.has(fieldName)) return;
     const value = parseField(type, msg.message.toString());
     this.localChange = Symbol();
@@ -280,12 +301,12 @@ export class DynamicConfig {
     const now = Date.now();
     if (now - this.lastRefresh < this.staleTtl * 1000) return;
     this.lastRefresh = now; // Optimistic claim: prevents concurrent duplicate refreshes
-    const refreshUpdatedFields = new Set<string>();
-    this.refreshUpdatedFields = refreshUpdatedFields;
+    const updatedFields = new Set<string>();
+    this.updatedFieldsByLoad.add(updatedFields);
     this.isRefreshing = true;
     try {
       const fieldsMap = await this.getFieldsMap();
-      await this.applyFieldsFromMap(fieldsMap, refreshUpdatedFields);
+      await this.applyFieldsFromMap(fieldsMap, updatedFields);
       this.localChange = Symbol();
     } catch (err) {
       /* v8 ignore next -- transient Valkey failures are environment-dependent. */
@@ -293,9 +314,7 @@ export class DynamicConfig {
       /* v8 ignore next -- rethrow preserves caller-visible refresh failure semantics. */
       throw err;
     } finally {
-      if (this.refreshUpdatedFields === refreshUpdatedFields) {
-        this.refreshUpdatedFields = null;
-      }
+      this.updatedFieldsByLoad.delete(updatedFields);
       this.isRefreshing = false;
     }
   }
@@ -346,6 +365,7 @@ export class DynamicConfig {
 
     for (let i = 0; i < toApplyNames.length; i += 1) {
       this.localChange = Symbol();
+      this.recordFieldUpdate(toApplyNames[i]);
       this.fields.set(toApplyNames[i], toApplyValues[i]);
     }
   }
@@ -410,7 +430,7 @@ export class DynamicConfig {
     }
     this.localChange = Symbol();
     for (const [i, name] of names.entries()) {
-      this.refreshUpdatedFields?.add(name);
+      this.recordFieldUpdate(name);
       this.fields.set(name, values[i]);
     }
     return { applied: true };

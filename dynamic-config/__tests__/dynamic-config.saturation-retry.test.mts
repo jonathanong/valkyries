@@ -95,10 +95,15 @@ describe("DynamicConfig.saturation-retry", () => {
     expect(dynamicConfig.getFields()).toEqual({ name: "default" });
   });
 
-  it("retries the initialization script that fills missing fields", async () => {
+  it("retries the initialization scripts that fill missing fields", async () => {
     const { client, invokeScript } = makeClient({
       reads: [[]],
-      writes: [new Error("Reached maximum inflight requests"), [null]],
+      writes: [
+        new Error("Reached maximum inflight requests"),
+        "generation",
+        new Error("Reached maximum inflight requests"),
+        [null],
+      ],
     });
     const dynamicConfig = createDynamicConfig(client, {
       loadMissingFields: async () => ({}),
@@ -107,10 +112,10 @@ describe("DynamicConfig.saturation-retry", () => {
     });
 
     const initialization = dynamicConfig.waitForInitialization();
-    await vi.advanceTimersByTimeAsync(5);
+    await vi.advanceTimersByTimeAsync(10);
     await initialization;
 
-    expect(invokeScript).toHaveBeenCalledTimes(2);
+    expect(invokeScript).toHaveBeenCalledTimes(4);
     expect(dynamicConfig.getFields()).toEqual({ name: "default" });
   });
 
@@ -210,7 +215,21 @@ describe("DynamicConfig.saturation-retry", () => {
 
     await expect(dynamicConfig.waitForInitialization()).rejects.toThrow(error);
     expect(hgetall).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the loaded fields and the refresh timer when the subscription fails", async () => {
+    const error = new Error("Subscription failed");
+    clients.ensureDynamicConfigValkeySubscriptionClient.mockRejectedValue(error);
+    const { client, hgetall } = makeClient({
+      reads: [[{ field: "name", value: "stored" }], [{ field: "name", value: "newer" }]],
+    });
+    const dynamicConfig = createDynamicConfig(client, { staleTtlSeconds: 10 });
+
+    await expect(dynamicConfig.waitForInitialization()).rejects.toThrow(error);
+    expect(dynamicConfig.getFields()).toEqual({ name: "stored" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(hgetall).toHaveBeenCalledTimes(2);
+    expect(dynamicConfig.getFields()).toEqual({ name: "newer" });
   });
 
   it("resets the refresh timestamp after a saturated HGETALL is exhausted", async () => {

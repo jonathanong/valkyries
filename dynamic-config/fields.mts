@@ -6,6 +6,13 @@ import type { DynamicConfigField, DynamicConfigFieldType } from "../types.mts";
  */
 export const NO_SAVED_VALUE_PREFIX = "__no-saved-value:";
 
+/**
+ * A hash field with a random value, stored before the first `loadMissingFields` call. Clearing the
+ * hash removes it, so a load that started before the clear can be told apart. The fill script uses
+ * the same name.
+ */
+export const GENERATION_FIELD = "__generation";
+
 export function validateFieldTypes(
   fieldTypes: Record<string, DynamicConfigFieldType>,
   defaultFields: Record<string, DynamicConfigField>,
@@ -20,8 +27,11 @@ export function validateFieldTypes(
   // Impact: Faster execution during initialization, especially with many config fields.
   for (const name of Object.keys(fieldTypes)) {
     const type = fieldTypes[name];
-    if (name.startsWith(NO_SAVED_VALUE_PREFIX)) {
+    if (name === GENERATION_FIELD || name.startsWith(NO_SAVED_VALUE_PREFIX)) {
       throw new Error(`Field name ${name} is reserved`);
+    }
+    if (type !== "string" && type !== "number" && type !== "boolean") {
+      throw new Error(`Field ${name} has an unknown type: ${String(type)}`);
     }
     if (!(name in defaultFields)) throw new Error(`Default field ${name} is not defined`);
     const defaultValue = defaultFields[name];

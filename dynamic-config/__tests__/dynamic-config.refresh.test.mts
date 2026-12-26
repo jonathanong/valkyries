@@ -15,7 +15,6 @@ describe("dynamic-config.refresh", () => {
     getFieldsMap: () => Promise<FieldsMap>;
     handlePubSubMessage: (msg: { channel: string; message: string }) => void;
     lastRefresh: number;
-    refreshUpdatedFields: Set<string> | null;
   };
 
   const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -200,12 +199,7 @@ describe("dynamic-config.refresh", () => {
 
     const refreshPromise = config.refresh();
     await delay(5);
-    (config as unknown as PrivateDynamicConfig).refreshUpdatedFields = new Set(["name"]);
     await Promise.all([refreshPromise, config.refresh(), config.refresh()]);
-
-    expect((config as unknown as PrivateDynamicConfig).refreshUpdatedFields).toEqual(
-      new Set(["name"]),
-    );
 
     expect(maxConcurrentCalls).toBe(1);
   });

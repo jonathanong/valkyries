@@ -30,7 +30,11 @@ describe("dynamic-config.load-missing-fields", () => {
 
   async function readHash(config: DynamicConfig) {
     const entries = await dynamicConfigValkeyClient.hgetall(config.key);
-    return Object.fromEntries(entries.map(({ field, value }) => [String(field), String(value)]));
+    const hash = Object.fromEntries(
+      entries.map(({ field, value }) => [String(field), String(value)]),
+    );
+    delete hash.__generation; // Neither a value nor a marker.
+    return hash;
   }
 
   it("restores saved values and uses the default for the rest", async () => {
