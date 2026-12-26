@@ -68,7 +68,7 @@ Only Glide's local `Reached maximum inflight requests` rejection is retried. Oth
 
 The constructor starts initialization immediately. Call `waitForInitialization()` before reading fields during startup. An initialization failure is always passed to the Valkey error handler, in every `NODE_ENV`, so it never surfaces as an unhandled rejection; `waitForInitialization()` still rejects with the same error.
 
-A caller that catches the rejection can keep running. After a failed first load, the refresh timer tries again every `staleTtlSeconds` and updates from pub/sub still apply; until a load succeeds, `getFields()` lacks the fields that no update has set. After a failed subscription, the timer still runs, and `subscribe()` tries the subscription again. An invalid schema, such as an unknown field type or a missing default, starts neither. Call `close()` to discard an instance whose initialization failed.
+A caller that catches the rejection can keep running. After a failed first load, the refresh timer tries again every `staleTtlSeconds` and updates from pub/sub still apply; until a load succeeds, `getFields()` can lack fields. After a failed subscription, the timer still runs, and `subscribe()` tries the subscription again. An invalid schema, such as an unknown field type or a missing default, starts neither. Call `close()` to discard an instance whose initialization failed.
 
 Outside `NODE_ENV=test`, constructing multiple `DynamicConfig` instances with the same key throws.
 
@@ -96,7 +96,7 @@ const flags = new DynamicConfig({
 
 ### Markers
 
-For each field the loader has no saved value for, the hash gets an entry named `__no-saved-value:{name}` that holds the field type. The loader is not asked about that field again while the entry exists. The hash also gets a `__generation` entry with a random value, which shows whether the hash was cleared during a load. Neither is ever returned as a field.
+For each field the loader has no saved value for, the hash gets an entry named `__no-saved-value:{name}` that holds the field type. The loader is not asked about that field again while the entry exists. The hash also gets a `__generation` entry with a random value, which shows whether the hash was cleared during a load. Version 0.20.0 stores loaded values without checking it, so a stale load is ruled out only once every process is upgraded. Neither is ever returned as a field.
 
 - A field that a deploy adds has no marker, so its saved value is loaded. A field whose type changes is loaded again.
 - Deleting the hash deletes the markers, so the next refresh loads every saved value again.

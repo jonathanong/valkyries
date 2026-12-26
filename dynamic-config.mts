@@ -48,6 +48,19 @@ const isTest = process.env.NODE_ENV === "test";
 
 export const dynamicConfigs: DynamicConfig[] = [];
 
+/** Reports a failure that no caller awaits. A throwing handler must not become an unhandled rejection. */
+function reportBackgroundError(error: unknown, operation: "initialization" | "refresh"): void {
+  try {
+    handleValkeyError(error);
+  } catch (cause) {
+    process.emitWarning(
+      new AggregateError([error, cause], `DynamicConfig ${operation} error handler threw`, {
+        cause,
+      }),
+    );
+  }
+}
+
 export class DynamicConfig {
   staleTtl: number;
   key: string;
@@ -103,18 +116,7 @@ export class DynamicConfig {
     dynamicConfigs.push(this);
     this.initialization = this.initialize();
     // Observe startup failures in every NODE_ENV so they never become unhandled rejections.
-    this.initialization.catch((err) => {
-      try {
-        handleValkeyError(err);
-      } catch (cause) {
-        // A throwing handler must not turn this observer into an unhandled rejection.
-        process.emitWarning(
-          new AggregateError([err, cause], "DynamicConfig initialization error handler threw", {
-            cause,
-          }),
-        );
-      }
-    });
+    this.initialization.catch((err) => reportBackgroundError(err, "initialization"));
   }
 
   async initialize() {
@@ -276,9 +278,8 @@ export class DynamicConfig {
 
   createRefreshTimer() {
     const refreshInterval = Math.max(this.staleTtl * 1000, 1000); // Convert to ms, minimum 1 second
-    /* v8 ignore next 3 -- interval callback is defensive background refresh plumbing. */
     this.refreshTimer = setInterval(() => {
-      this.refresh().catch(handleValkeyError);
+      this.refresh().catch((err) => reportBackgroundError(err, "refresh"));
     }, refreshInterval);
     this.refreshTimer.unref(); // Do not hold the event loop open if the process wants to exit
   }

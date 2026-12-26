@@ -16,6 +16,7 @@ vi.mock("../../clients.mts", () => clients);
 
 import { config as packageConfig } from "../../config.mts";
 import { DynamicConfig, dynamicConfigs } from "../../dynamic-config.mts";
+import { setValkeyErrorHandler } from "../../errors.mts";
 
 type CommandClient = {
   client: GlideClient;
@@ -230,6 +231,27 @@ describe("DynamicConfig.saturation-retry", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(hgetall).toHaveBeenCalledTimes(2);
     expect(dynamicConfig.getFields()).toEqual({ name: "newer" });
+  });
+
+  it("emits a warning when the error handler throws for a failed timer refresh", async () => {
+    const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const error = new Error("Connection closed");
+    const handlerError = new Error("handler threw");
+    const { client } = makeClient({ reads: [error, error] });
+    const dynamicConfig = createDynamicConfig(client, { staleTtlSeconds: 10 });
+    await expect(dynamicConfig.waitForInitialization()).rejects.toThrow(error);
+
+    setValkeyErrorHandler(() => {
+      throw handlerError;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      setValkeyErrorHandler(() => {});
+    }
+    expect(warning).toHaveBeenCalledWith(
+      expect.objectContaining({ errors: [error, handlerError], cause: handlerError }),
+    );
   });
 
   it("resets the refresh timestamp after a saturated HGETALL is exhausted", async () => {
