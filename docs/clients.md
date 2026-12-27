@@ -113,7 +113,7 @@ closeDynamicConfigValkeySubscriptionClient(): Promise<void>
 
 `ensureDynamicConfigValkeySubscriptionClient()` creates or returns the shared pub/sub client subscribed to `dynamic-config:*`.
 
-`closeDynamicConfigValkeySubscriptionClient()` unsubscribes and closes the shared pub/sub client.
+`closeDynamicConfigValkeySubscriptionClient()` unsubscribes and closes the shared pub/sub client. It rejects only if unsubscribing or closing an existing client fails. If the client is still being created and creation fails, there is nothing to close and it resolves.
 
 ## Pub/Sub Handlers
 

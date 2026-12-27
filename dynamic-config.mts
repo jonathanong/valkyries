@@ -245,7 +245,13 @@ export class DynamicConfig {
 
   async subscribe(): Promise<void> {
     if (this.closed) return;
-    await ensureDynamicConfigValkeySubscriptionClient();
+    try {
+      await ensureDynamicConfigValkeySubscriptionClient();
+    } catch (error) {
+      // A closed config no longer needs the subscription. The client already reported or warned.
+      if (this.closed) return;
+      throw error;
+    }
     /* v8 ignore next -- closing during the subscription await is a shutdown race guard. */
     if (this.closed) return;
     addPubSubMessageHandler(this.messageHandler);

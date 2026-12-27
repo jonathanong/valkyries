@@ -37,6 +37,7 @@ export const dynamicConfigValkeyClient = getValkeyClientByUrl(config.dynamic_con
 });
 
 let dynamicConfigValkeySubscriptionClientPromise: Promise<GlideClient> | null = null;
+let endSubscriptionBackoff: (() => void) | null = null;
 
 type PubSubMessageHandler = (msg: PubSubMsg) => void;
 const pubSubMessageHandlers = new Set<PubSubMessageHandler>();
@@ -90,8 +91,11 @@ export function ensureDynamicConfigValkeySubscriptionClient(): Promise<GlideClie
       try {
         return await createSubscriptionClientAttempt(attempt, attempts);
       } catch (error) {
-        // A detached attempt belongs to shutdown, which reports its rejection itself.
-        if (!isCurrent()) throw error;
+        if (!isCurrent()) {
+          // Closing takes this as "no client to close", so the warning is its only report.
+          warnSubscription(`${errorMessage(error)}; not retrying after close`);
+          throw error;
+        }
         if (attempt >= attempts) {
           reportSubscriptionError(error);
           throw error;
@@ -101,7 +105,7 @@ export function ensureDynamicConfigValkeySubscriptionClient(): Promise<GlideClie
           SUBSCRIPTION_RETRY_MAX_DELAY_MS,
         );
         warnSubscription(`${errorMessage(error)}; retrying in ${backoffMs} ms`);
-        await delay(backoffMs);
+        await waitForSubscriptionBackoff(backoffMs);
         if (!isCurrent()) throw error;
       }
     }
@@ -160,8 +164,17 @@ function createSubscriptionClientAttempt(attempt: number, attempts: number): Pro
   return Promise.race([creation, deadline]).finally(() => clearTimeout(timer));
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves after `ms`, or as soon as the subscription client is closed. */
+function waitForSubscriptionBackoff(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const end = () => {
+      clearTimeout(timer);
+      endSubscriptionBackoff = null;
+      resolve();
+    };
+    const timer = setTimeout(end, ms);
+    endSubscriptionBackoff = end;
+  });
 }
 
 export async function closeDynamicConfigValkeySubscriptionClient(): Promise<void> {
@@ -169,7 +182,10 @@ export async function closeDynamicConfigValkeySubscriptionClient(): Promise<void
   if (!clientPromise) return;
 
   dynamicConfigValkeySubscriptionClientPromise = null;
-  const client = await clientPromise;
+  endSubscriptionBackoff?.();
+  // A rejected creation left no client open, and was already reported where it failed.
+  const client = await clientPromise.catch(() => null);
+  if (!client) return;
   await client.punsubscribe(ALL_PATTERNS, 5_000);
   client.close();
   await sleep(CLIENT_CLOSE_SETTLE_MS);
