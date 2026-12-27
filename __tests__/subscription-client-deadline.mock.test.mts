@@ -7,6 +7,8 @@ import {
 } from "../clients.mts";
 import { setValkeyErrorHandler } from "../errors.mts";
 import { config } from "../config.mts";
+import { DynamicConfig } from "../dynamic-config.mts";
+import { closeValkeyClients } from "../shutdown.mts";
 
 vi.mock<typeof import("@valkey/valkey-glide")>(
   import("@valkey/valkey-glide"),
@@ -165,7 +167,7 @@ describe("DynamicConfig subscription creation deadline", () => {
     create().mockReturnValueOnce(pending.promise);
     const failure = new Error("old connection failed during shutdown");
     const original = expect(ensureDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
-    const shutdown = expect(closeDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
+    const shutdown = closeDynamicConfigValkeySubscriptionClient();
     const replacement = client();
     create().mockResolvedValueOnce(replacement);
     expect(await ensureDynamicConfigValkeySubscriptionClient()).toBe(replacement);
@@ -295,33 +297,81 @@ describe("DynamicConfig subscription creation retries", () => {
     ]);
   });
 
-  it("stops retrying when shutdown detaches the attempt during backoff", async () => {
+  it("ends the retry at once, without a failure, when closed during backoff", async () => {
     vi.useFakeTimers();
-    vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     const reported: Error[] = [];
     setValkeyErrorHandler((error) => reported.push(error));
     const failure = new Error("first attempt failed");
     create().mockRejectedValueOnce(failure);
     const original = expect(ensureDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
     await vi.advanceTimersByTimeAsync(0);
-    const shutdown = expect(closeDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
-    await vi.advanceTimersByTimeAsync(1_000);
+    expect(warning).toHaveBeenCalledWith("first attempt failed; retrying in 1000 ms", {
+      type: SUBSCRIPTION_WARNING_TYPE,
+    });
+
+    // No timer advances here, so waiting out the backoff would hang.
+    await closeDynamicConfigValkeySubscriptionClient();
     await original;
-    await shutdown;
+
+    expect(vi.getTimerCount()).toBe(0);
     expect(create()).toHaveBeenCalledTimes(1);
-    // Shutdown's caller reports the rejection; the retry loop does not duplicate it.
+    expect(warning).toHaveBeenCalledTimes(1);
     expect(reported).toEqual([]);
   });
 
-  it("stops retrying when shutdown detaches the attempt before it fails", async () => {
+  it("warns, without a failure or a retry, when an attempt fails after closing started", async () => {
+    const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const reported: Error[] = [];
+    setValkeyErrorHandler((error) => reported.push(error));
     const pending = Promise.withResolvers<GlideClient>();
     create().mockReturnValueOnce(pending.promise);
     const failure = new Error("failed during shutdown");
     const original = expect(ensureDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
-    const shutdown = expect(closeDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
+    const shutdown = closeDynamicConfigValkeySubscriptionClient();
     pending.reject(failure);
     await original;
     await shutdown;
     expect(create()).toHaveBeenCalledTimes(1);
+    expect(warning.mock.calls).toEqual([
+      ["failed during shutdown; not retrying after close", { type: SUBSCRIPTION_WARNING_TYPE }],
+    ]);
+    expect(reported).toEqual([]);
+  });
+
+  it.each(["punsubscribe", "close"] as const)(
+    "still rejects when %s fails on a client that exists",
+    async (method) => {
+      const failure = new Error(`${method} failed`);
+      const existing = client();
+      vi.mocked(existing)[method].mockImplementation(() => {
+        throw failure;
+      });
+      create().mockResolvedValueOnce(existing);
+      await ensureDynamicConfigValkeySubscriptionClient();
+      await expect(closeDynamicConfigValkeySubscriptionClient()).rejects.toBe(failure);
+    },
+  );
+
+  // closeValkeyClients() runs once per module instance, so only one test in this file can use it.
+  it("lets closeValkeyClients succeed while a config is still waiting to retry", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const reported: Error[] = [];
+    setValkeyErrorHandler((error) => reported.push(error));
+    create().mockReturnValueOnce(new Promise(() => {}));
+    const dynamicConfig = new DynamicConfig({
+      key: `close-during-retry-${crypto.randomUUID()}`,
+      fieldTypes: { name: "string" },
+      defaultFields: { name: "default" },
+      client: { hgetall: () => Promise.resolve([]) } as unknown as GlideClient,
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await closeValkeyClients({ throwOnError: true });
+    await dynamicConfig.waitForInitialization();
+
+    expect(create()).toHaveBeenCalledTimes(1);
+    expect(reported).toEqual([]);
   });
 });
