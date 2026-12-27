@@ -248,7 +248,7 @@ export class DynamicConfig {
     try {
       await ensureDynamicConfigValkeySubscriptionClient();
     } catch (error) {
-      // Closing stops the client's retries, so a closed config has nothing left to subscribe to.
+      // A closed config no longer needs the subscription. The client already reported or warned.
       if (this.closed) return;
       throw error;
     }
