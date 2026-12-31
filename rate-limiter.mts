@@ -372,6 +372,10 @@ export class RateLimiter {
     if (windows.some((window) => !Number.isSafeInteger(window.ttlSeconds))) {
       throw new Error("RateLimiter window ttlSeconds must be a safe integer");
     }
+    // `{}` is not a hash tag: Valkey hashes the whole key, and the windows land in different slots.
+    if (windows.some((window) => (window.hashTag ?? window.id).startsWith("}"))) {
+      throw new Error("RateLimiter window hash tag must not start with a closing brace");
+    }
     const keys = windows.map((window) => RateLimiter.getWindowKey(window));
     validateUniqueKeys(keys);
     const args = [

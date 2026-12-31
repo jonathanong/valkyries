@@ -111,7 +111,7 @@ export type RateLimiterConsumeWindowsOptions = Omit<RateLimiterAddAndCheckWindow
 export type RateLimiterConsumeOnceOptions = {
   /** The charge is refused when the current count + 1 >= threshold */
   threshold: number;
-  /** Overrides the instance TTL for this call */
+  /** Overrides the instance TTL. Use the same value for every call on an ID. */
   ttlSeconds?: number;
   /**
    * Record a refused charge, so that a retry is refused too and the refusal counts toward the
