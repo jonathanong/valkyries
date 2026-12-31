@@ -35,6 +35,7 @@ describe("public api", () => {
     expect(api.releaseIdempotencyKey).toBeTypeOf("function");
     expect(api.unlinkIfValueMatches).toBeTypeOf("function");
     expect(api.pexpireIfValueMatches).toBeTypeOf("function");
+    expect(api.extendCooldown).toBeTypeOf("function");
     expect(api.acquireRenewableLease).toBeTypeOf("function");
     expect(api.closeValkeyClients).toBeTypeOf("function");
     expect(api.isRetryableValkeyError).toBeTypeOf("function");

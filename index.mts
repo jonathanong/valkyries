@@ -29,8 +29,12 @@ export type {
 } from "./diagnostics.mts";
 export type {
   RateLimiterAddAndCheckWindowsOptions,
+  RateLimiterConsumeOnceOptions,
+  RateLimiterConsumeOnceResult,
   RateLimiterConsumeOptions,
   RateLimiterConsumeResult,
+  RateLimiterConsumeWindow,
+  RateLimiterConsumeWindowsOptions,
   RateLimiterOptions,
   RateLimiterWindow,
   ValkeyBloomFilterOptions,

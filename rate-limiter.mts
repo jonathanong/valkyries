@@ -3,8 +3,12 @@ import { loadPackageScript } from "./package-scripts.mts";
 import { registerScript } from "./scripts.mts";
 import type {
   RateLimiterAddAndCheckWindowsOptions,
+  RateLimiterConsumeOnceOptions,
+  RateLimiterConsumeOnceResult,
   RateLimiterConsumeOptions,
   RateLimiterConsumeResult,
+  RateLimiterConsumeWindow,
+  RateLimiterConsumeWindowsOptions,
   RateLimiterOptions,
   RateLimiterWindow,
 } from "./types.mts";
@@ -27,6 +31,12 @@ const rateLimiterAddAndCheckScript = registerScript(
   loadPackageScript("rate-limiter-add-and-check.lua"),
 );
 const rateLimiterConsumeScript = registerScript(loadPackageScript("rate-limiter-consume.lua"));
+const rateLimiterConsumeOnceScript = registerScript(
+  loadPackageScript("rate-limiter-consume-once.lua"),
+);
+const rateLimiterConsumeWindowsScript = registerScript(
+  loadPackageScript("rate-limiter-consume-windows.lua"),
+);
 const rateLimiterAddAndCheckWindowsScript = registerScript(
   loadPackageScript("rate-limiter-add-and-check-windows.lua"),
 );
@@ -178,6 +188,43 @@ export class RateLimiter {
   }
 
   /**
+   * Charges one unit to `id`, once per `chargeId`. A retry with the same `chargeId` within the
+   * window gets the earlier admission back and adds nothing, even when the window has filled since.
+   *
+   * A refusal is recorded only with `recordRefusals`. Otherwise a retry is checked again.
+   */
+  async consumeOnce(
+    id: string,
+    chargeId: string,
+    { threshold, ttlSeconds = this.ttl, recordRefusals = false }: RateLimiterConsumeOnceOptions,
+  ): Promise<RateLimiterConsumeOnceResult> {
+    if (!id) throw new Error("RateLimiter.consumeOnce: id must not be empty");
+    if (!chargeId) throw new Error("RateLimiter.consumeOnce: chargeId must not be empty");
+    if (!Number.isFinite(threshold) || threshold <= 0) {
+      throw new Error("RateLimiter.consumeOnce: threshold must be a finite number greater than 0");
+    }
+    const keys = [this.getKey(id)];
+    const args = [String(ttlSeconds), String(threshold), chargeId, recordRefusals ? "1" : "0"];
+    const results = await retrySaturationError(
+      () => this.client.invokeScript(rateLimiterConsumeOnceScript, { keys, args }),
+      { attempts: this.inflightRetryAttempts, delayMs: this.inflightRetryDelayMs },
+    );
+    // Fail open like consume: the response is unreliable, so skip events.
+    if (!Array.isArray(results)) {
+      handleValkeyError(
+        new Error(`consumeOnce: unexpected Valkey response type ${typeof results}`),
+      );
+      return { limited: false, count: 0, retryAfterMs: 0, replayed: false };
+    }
+    const [limited, retryAfterMs, count, replayed, recorded] = results.map((result) =>
+      normalizeCountResult(result),
+    );
+    if (recorded === 1) emitValkeyEvent("rate-limiter:add", { prefix: this.prefix, ids: [id] });
+    emitValkeyEvent("rate-limiter:get", { prefix: this.prefix, ids: [id], counts: [count] });
+    return { limited: limited === 1, count, retryAfterMs, replayed: replayed === 1 };
+  }
+
+  /**
    * Returns true if any ID is at or above the threshold within the TTL window.
    * Falsy ids are silently filtered (delegates to get()).
    */
@@ -299,6 +346,56 @@ export class RateLimiter {
 
     emitWindowEvents(windows, counts, wrote, mode);
     return { counts, limited };
+  }
+
+  /**
+   * Atomically charges one unit to every window, all or nothing. Refuses (and charges nothing)
+   * when any window's current count + 1 >= its threshold.
+   *
+   * When limited, `counts` are the pre-call counts and `retryAfterMs` is the longest wait across
+   * the limited windows.
+   */
+  static async consumeWindows(
+    windows: RateLimiterConsumeWindow[],
+    options: RateLimiterConsumeWindowsOptions = {},
+  ): Promise<RateLimiterConsumeResult> {
+    if (windows.length === 0) return { limited: false, counts: [], retryAfterMs: 0 };
+    validateWindows(windows);
+    if (windows.some((window) => !Number.isFinite(window.threshold))) {
+      throw new Error("RateLimiter window threshold must be a finite number");
+    }
+    const keys = windows.map((window) => RateLimiter.getWindowKey(window));
+    validateUniqueKeys(keys);
+    const args = [
+      randomUUID(),
+      ...windows.flatMap((window) => [String(window.ttlSeconds), String(window.threshold)]),
+    ];
+    const client = options.client ?? rateLimiterValkeyClient;
+    const results = await retrySaturationError(
+      () => client.invokeScript(rateLimiterConsumeWindowsScript, { keys, args }),
+      {
+        attempts: options.inflightRetryAttempts ?? config.inflight_retry_attempts,
+        delayMs: options.inflightRetryDelayMs ?? config.inflight_retry_delay_ms,
+      },
+    );
+    // Fail open like consume: the response is unreliable, so skip events.
+    if (!Array.isArray(results)) {
+      handleValkeyError(
+        new Error(`consumeWindows: unexpected Valkey response type ${typeof results}`),
+      );
+      return { limited: false, counts: windows.map(() => 0), retryAfterMs: 0 };
+    }
+    const [limitedFlag, retryAfterMs, ...counts] = results.map((result) =>
+      normalizeCountResult(result),
+    );
+    const limited = limitedFlag === 1;
+    emitWindowEvents(
+      windows,
+      counts,
+      windows.map(() => !limited),
+      "record-all",
+    );
+    return { limited, counts, retryAfterMs };
   }
 
   static getWindowKey(window: RateLimiterWindow): string {
