@@ -105,6 +105,30 @@ export type RateLimiterWindow = {
   skipWriteWhenLimited?: boolean;
 };
 
+/** A window of `RateLimiter.consumeWindows`, which never writes to a limited window. */
+export type RateLimiterConsumeWindow = Omit<RateLimiterWindow, "skipWriteWhenLimited">;
+export type RateLimiterConsumeWindowsOptions = Omit<RateLimiterAddAndCheckWindowsOptions, "mode">;
+export type RateLimiterConsumeOnceOptions = {
+  /** The charge is refused when the current count + 1 >= threshold */
+  threshold: number;
+  /** Overrides the instance TTL. Use the same value for every call on an ID. */
+  ttlSeconds?: number;
+  /**
+   * Record a refused charge, so that a retry is refused too and the refusal counts toward the
+   * window. Defaults to false: a refusal records nothing, and a retry is checked again.
+   */
+  recordRefusals?: boolean;
+};
+export type RateLimiterConsumeOnceResult = {
+  /** True when the charge is refused */
+  limited: boolean;
+  /** Entries in the window after the call */
+  count: number;
+  /** Wait until this charge could be admitted; 0 when not limited */
+  retryAfterMs: number;
+  /** True when an earlier call already decided this charge */
+  replayed: boolean;
+};
 export type RateLimiterAddAndCheckWindowsOptions = {
   /** Optional Valkey client. Defaults to the package rate limiter client. */
   client?: GlideClient;

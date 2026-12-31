@@ -60,6 +60,7 @@ Idempotency key scripts:
 
 Conditional operation scripts:
 
+- `extend-cooldown.lua`
 - `pexpire-if-value-matches.lua`
 - `unlink-if-value-matches.lua`
 
@@ -69,4 +70,6 @@ Rate limiter scripts:
 - `rate-limiter-add-and-check.lua`
 - `rate-limiter-add-and-check-windows.lua`
 - `rate-limiter-consume.lua`
+- `rate-limiter-consume-once.lua`
+- `rate-limiter-consume-windows.lua`
 - `rate-limiter-get.lua`

@@ -610,6 +610,16 @@ describe("rate-limiter.generated", () => {
     await expect(RateLimiter.addAndCheckWindows([testWindow({ ttlSeconds: 0 })])).rejects.toThrow(
       "RateLimiter window ttlSeconds must be greater than 0",
     );
+    for (const ttlSeconds of [1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(RateLimiter.addAndCheckWindows([testWindow({ ttlSeconds })])).rejects.toThrow(
+        "RateLimiter window ttlSeconds must be a safe integer",
+      );
+    }
+    for (const tag of [{ id: "}a", hashTag: undefined }, { hashTag: "}a" }]) {
+      await expect(RateLimiter.addAndCheckWindows([testWindow(tag)])).rejects.toThrow(
+        "RateLimiter window hash tag must not start with a closing brace",
+      );
+    }
     await expect(RateLimiter.addAndCheckWindows([testWindow({ threshold: 0 })])).rejects.toThrow(
       "RateLimiter window threshold must be greater than 0",
     );

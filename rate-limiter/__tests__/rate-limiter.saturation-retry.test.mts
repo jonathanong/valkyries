@@ -185,4 +185,29 @@ describe("RateLimiter.saturation-retry", () => {
 
     vi.restoreAllMocks();
   });
+
+  it("consumeOnce and consumeWindows: retry on saturation", async () => {
+    const retry = { inflightRetryAttempts: 3, inflightRetryDelayMs: 50 };
+
+    const once = makeTransientSaturationClient(1, [0, 0, 1, 0, 1]);
+    const rl = new RateLimiter({
+      prefix: "retry-test",
+      ttlSeconds: 10,
+      client: once.client,
+      ...retry,
+    });
+    const oncePromise = rl.consumeOnce("id-1", "charge-1", { threshold: 5 });
+    await vi.runAllTimersAsync();
+    expect((await oncePromise).count).toBe(1);
+    expect(once.callCount()).toBe(2);
+
+    const windows = makeTransientSaturationClient(1, [0, 0, 1]);
+    const windowsPromise = RateLimiter.consumeWindows(
+      [{ prefix: "retry-test", id: "id-1", ttlSeconds: 10, threshold: 5 }],
+      { client: windows.client, ...retry },
+    );
+    await vi.runAllTimersAsync();
+    expect((await windowsPromise).counts).toEqual([1]);
+    expect(windows.callCount()).toBe(2);
+  });
 });
