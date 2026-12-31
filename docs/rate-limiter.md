@@ -165,7 +165,8 @@ Records and checks heterogeneous windows in one Lua script call.
 - `skipWriteWhenLimited: true` on a window trims expired entries and checks the current count before writing. If the window is already at or above its threshold, that window returns its current count and does not add another sorted-set member.
 - The request that reaches the threshold is still recorded and returns the post-add count.
 - All windows must share the same effective hash tag: `hashTag ?? id`.
-- Window prefixes must not contain Redis hash tag braces, and generated Valkey keys must be unique.
+- Window prefixes must not contain Redis hash tag braces, the effective hash tag must not start with `}`, and generated Valkey keys must be unique.
+- `ttlSeconds` must be a positive safe integer.
 - Unexpected Valkey response types fail open with zero counts.
 
 Example:
@@ -215,7 +216,7 @@ Charges one unit to every window, all or nothing, in one Lua script call.
 - A window is over budget when its current count + 1 >= its `threshold`. If any window is over budget, nothing is added to any of them. With the default mode of `addAndCheckWindows`, a request that the short window refuses still uses up the daily one. Its `stop-on-limited` mode skips the windows after the first limited one, but still charges the ones before it.
 - `counts` aligns with `windows`: pre-call counts when limited, post-charge counts otherwise.
 - `retryAfterMs` is `0` when not limited. Otherwise it is the longest wait across the limited windows. A window with `threshold <= 1` can never admit a charge, and its wait is its full TTL.
-- Windows follow the hash tag, prefix and unique-key rules of `addAndCheckWindows`, `threshold` must be finite, `ttlSeconds` must be an integer, and the hash tag must not start with `}`.
+- Windows follow the hash tag, prefix, TTL and unique-key rules of `addAndCheckWindows`, and `threshold` must be finite.
 - `options` takes `client`, `inflightRetryAttempts` and `inflightRetryDelayMs`.
 - Unexpected Valkey response types fail open with zero counts.
 

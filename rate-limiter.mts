@@ -368,14 +368,6 @@ export class RateLimiter {
     if (windows.some((window) => !Number.isFinite(window.threshold))) {
       throw new Error("RateLimiter window threshold must be a finite number");
     }
-    // EXPIRE rejects a fraction after ZADD has already recorded the charge.
-    if (windows.some((window) => !Number.isSafeInteger(window.ttlSeconds))) {
-      throw new Error("RateLimiter window ttlSeconds must be a safe integer");
-    }
-    // `{}` is not a hash tag: Valkey hashes the whole key, and the windows land in different slots.
-    if (windows.some((window) => (window.hashTag ?? window.id).startsWith("}"))) {
-      throw new Error("RateLimiter window hash tag must not start with a closing brace");
-    }
     const keys = windows.map((window) => RateLimiter.getWindowKey(window));
     validateUniqueKeys(keys);
     const args = [
@@ -427,12 +419,20 @@ function validateWindows(windows: RateLimiterWindow[]): void {
     if (window.ttlSeconds <= 0) {
       throw new Error("RateLimiter window ttlSeconds must be greater than 0");
     }
+    // EXPIRE rejects a fraction after ZADD has already recorded the charge.
+    if (!Number.isSafeInteger(window.ttlSeconds)) {
+      throw new Error("RateLimiter window ttlSeconds must be a safe integer");
+    }
     if (window.threshold <= 0) {
       throw new Error("RateLimiter window threshold must be greater than 0");
     }
     if (window.hashTag === "") throw new Error("RateLimiter window hashTag must not be empty");
     const hashTag = window.hashTag ?? window.id;
     if (!hashTag) throw new Error("RateLimiter window requires an id or hashTag");
+    // `{}` is not a hash tag: Valkey hashes the whole key, and the windows land in different slots.
+    if (hashTag.startsWith("}")) {
+      throw new Error("RateLimiter window hash tag must not start with a closing brace");
+    }
     sharedHashTag ??= hashTag;
     if (sharedHashTag !== hashTag) {
       throw new Error("RateLimiter windows must share one Redis Cluster hash tag");
