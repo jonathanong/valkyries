@@ -203,6 +203,10 @@ export class RateLimiter {
     if (!Number.isFinite(threshold) || threshold <= 0) {
       throw new Error("RateLimiter.consumeOnce: threshold must be a finite number greater than 0");
     }
+    // EXPIRE rejects a fraction after ZADD has already recorded the charge.
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) {
+      throw new Error("RateLimiter.consumeOnce: ttlSeconds must be a positive safe integer");
+    }
     const keys = [this.getKey(id)];
     const args = [String(ttlSeconds), String(threshold), chargeId, recordRefusals ? "1" : "0"];
     const results = await retrySaturationError(
@@ -363,6 +367,10 @@ export class RateLimiter {
     validateWindows(windows);
     if (windows.some((window) => !Number.isFinite(window.threshold))) {
       throw new Error("RateLimiter window threshold must be a finite number");
+    }
+    // EXPIRE rejects a fraction after ZADD has already recorded the charge.
+    if (windows.some((window) => !Number.isSafeInteger(window.ttlSeconds))) {
+      throw new Error("RateLimiter window ttlSeconds must be a safe integer");
     }
     const keys = windows.map((window) => RateLimiter.getWindowKey(window));
     validateUniqueKeys(keys);

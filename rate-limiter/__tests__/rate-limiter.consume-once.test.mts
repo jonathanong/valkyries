@@ -96,7 +96,7 @@ describe("RateLimiter.consumeOnce", () => {
     }
   });
 
-  it("rejects an empty id or charge id and an invalid threshold", async () => {
+  it("rejects an empty id or charge id and an invalid threshold or TTL", async () => {
     const limiter = makeLimiter();
     await expect(limiter.consumeOnce("", "job", { threshold: 2 })).rejects.toThrow(
       "RateLimiter.consumeOnce: id must not be empty",
@@ -104,6 +104,11 @@ describe("RateLimiter.consumeOnce", () => {
     await expect(limiter.consumeOnce("a", "", { threshold: 2 })).rejects.toThrow(
       "RateLimiter.consumeOnce: chargeId must not be empty",
     );
+    for (const ttlSeconds of [0, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(limiter.consumeOnce("a", "job", { threshold: 2, ttlSeconds })).rejects.toThrow(
+        "RateLimiter.consumeOnce: ttlSeconds must be a positive safe integer",
+      );
+    }
     for (const threshold of [0, Number.NaN, Number.POSITIVE_INFINITY]) {
       await expect(limiter.consumeOnce("a", "job", { threshold })).rejects.toThrow(
         "RateLimiter.consumeOnce: threshold must be a finite number greater than 0",

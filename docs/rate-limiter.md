@@ -134,7 +134,7 @@ Charges one unit to `id`, once per `chargeId`.
 - A replay does not extend the window. After the entry expires, the same `chargeId` is charged again, so the window must outlast the retries.
 - `count` is the number of entries in the window after the call, recorded refusals included.
 - `retryAfterMs` is `0` when not limited. Otherwise it is the wait until this charge could be admitted. For a recorded refusal that is when its entry expires. When `threshold <= 1` the charge can never succeed, and it is the full TTL.
-- Throws on an empty `id` or `chargeId`, or a `threshold` that is not a finite number greater than `0`.
+- Throws on an empty `id` or `chargeId`, a `threshold` that is not a finite number greater than `0`, or a `ttlSeconds` that is not a positive integer.
 - Unexpected Valkey response types fail open with a zero count.
 
 ```ts
@@ -211,10 +211,10 @@ RateLimiter.consumeWindows([
 
 Charges one unit to every window, all or nothing, in one Lua script call.
 
-- A window is over budget when its current count + 1 >= its `threshold`. If any window is over budget, nothing is added to any of them. With `addAndCheckWindows`, a request that the short window refuses still uses up the daily one.
+- A window is over budget when its current count + 1 >= its `threshold`. If any window is over budget, nothing is added to any of them. With the default mode of `addAndCheckWindows`, a request that the short window refuses still uses up the daily one. Its `stop-on-limited` mode skips the windows after the first limited one, but still charges the ones before it.
 - `counts` aligns with `windows`: pre-call counts when limited, post-charge counts otherwise.
 - `retryAfterMs` is `0` when not limited. Otherwise it is the longest wait across the limited windows. A window with `threshold <= 1` can never admit a charge, and its wait is its full TTL.
-- Windows follow the hash tag, prefix and unique-key rules of `addAndCheckWindows`, and `threshold` must be finite.
+- Windows follow the hash tag, prefix and unique-key rules of `addAndCheckWindows`, `threshold` must be finite, and `ttlSeconds` must be an integer.
 - `options` takes `client`, `inflightRetryAttempts` and `inflightRetryDelayMs`.
 - Unexpected Valkey response types fail open with zero counts.
 

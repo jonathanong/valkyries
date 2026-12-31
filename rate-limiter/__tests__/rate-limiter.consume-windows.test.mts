@@ -105,6 +105,11 @@ describe("RateLimiter.consumeWindows", () => {
     await expect(RateLimiter.consumeWindows([window, window])).rejects.toThrow(
       "RateLimiter windows must resolve to unique Valkey keys",
     );
+    for (const ttlSeconds of [1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(RateLimiter.consumeWindows([{ ...window, ttlSeconds }])).rejects.toThrow(
+        "RateLimiter window ttlSeconds must be a safe integer",
+      );
+    }
     for (const threshold of [Number.NaN, Number.POSITIVE_INFINITY]) {
       await expect(RateLimiter.consumeWindows([{ ...window, threshold }])).rejects.toThrow(
         "RateLimiter window threshold must be a finite number",
