@@ -100,7 +100,7 @@ describe("RateLimiter.consume", () => {
       // need = 6 + 4 - 10 + 1 = 1: only the first batch must expire (at most 40s left)
       const first = await limiter.consume(["a"], { threshold: 10, cost: 4 });
       expect(first.limited).toBe(true);
-      expect(first.retryAfterMs).toBeGreaterThan(0);
+      expect(first.retryAfterMs).toBeGreaterThan(10_000);
       expect(first.retryAfterMs).toBeLessThanOrEqual(40_000);
 
       // need = 6 + 7 - 10 + 1 = 4: the second batch must also expire (at most 60s left)
