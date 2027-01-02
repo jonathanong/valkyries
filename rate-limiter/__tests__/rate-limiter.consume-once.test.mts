@@ -1,8 +1,8 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { GlideClient } from "@valkey/valkey-glide";
 import { RateLimiter } from "../../rate-limiter.mts";
 import { valkeyEvents } from "../../events.mts";
+import { ageEntries } from "./rate-limiter.test-helper.mts";
 
 function makeLimiter(ttlSeconds = 10) {
   return new RateLimiter({ prefix: `once${Math.random().toString(36).slice(2)}`, ttlSeconds });
@@ -37,17 +37,17 @@ describe("RateLimiter.consumeOnce", () => {
   });
 
   it("admits a refused charge once retryAfterMs has elapsed", async () => {
-    const limiter = makeLimiter(1);
+    const limiter = makeLimiter(60);
     try {
       await limiter.consumeOnce("a", "job-1", { threshold: 3 });
-      await sleep(300);
+      await ageEntries([limiter.getKey("a")], 20_000);
       await limiter.consumeOnce("a", "job-2", { threshold: 3 });
       const refused = await limiter.consumeOnce("a", "job-3", { threshold: 3 });
       expect(refused).toMatchObject({ limited: true, count: 2, replayed: false });
       // Only the first charge must expire
       expect(refused.retryAfterMs).toBeGreaterThan(0);
-      expect(refused.retryAfterMs).toBeLessThanOrEqual(700);
-      await sleep(refused.retryAfterMs + 20);
+      expect(refused.retryAfterMs).toBeLessThanOrEqual(40_000);
+      await ageEntries([limiter.getKey("a")], refused.retryAfterMs);
       expect((await limiter.consumeOnce("a", "job-3", { threshold: 3 })).limited).toBe(false);
     } finally {
       await limiter.invalidate();
@@ -56,23 +56,23 @@ describe("RateLimiter.consumeOnce", () => {
 
   it("repeats a recorded refusal until it expires", async () => {
     const limiter = makeLimiter();
-    const options = { threshold: 2, ttlSeconds: 1, recordRefusals: true };
+    const options = { threshold: 2, ttlSeconds: 60, recordRefusals: true };
     try {
       await limiter.consumeOnce("a", "job-1", options);
-      await sleep(500);
+      await ageEntries([limiter.getKey("a")], 30_000);
       expect(await limiter.consumeOnce("a", "job-2", options)).toEqual({
         limited: true,
         count: 2,
-        retryAfterMs: 1000,
+        retryAfterMs: 60_000,
         replayed: false,
       });
       // The admitted charge has expired, so only the recorded refusal can refuse the retry.
-      await sleep(600);
+      await ageEntries([limiter.getKey("a")], 40_000);
       const retry = await limiter.consumeOnce("a", "job-2", options);
       expect(retry).toMatchObject({ limited: true, count: 1, replayed: true });
       expect(retry.retryAfterMs).toBeGreaterThan(0);
-      expect(retry.retryAfterMs).toBeLessThanOrEqual(400);
-      await sleep(retry.retryAfterMs + 20);
+      expect(retry.retryAfterMs).toBeLessThanOrEqual(20_000);
+      await ageEntries([limiter.getKey("a")], retry.retryAfterMs);
       expect(await limiter.consumeOnce("a", "job-2", options)).toMatchObject({
         limited: false,
         replayed: false,

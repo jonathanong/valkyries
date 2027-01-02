@@ -3,6 +3,7 @@ import { it, expect, describe, vi } from "vitest";
 import { valkeyEvents } from "../../events.mts";
 import { cacheValkeyClient } from "../../clients.mts";
 import type { GlideClient } from "@valkey/valkey-glide";
+import { waitForCached } from "./cache.test-helper.mts";
 
 describe("cache.config", () => {
   function waitForCacheSetSkipped(cacheName: string, key: string): Promise<void> {
@@ -44,7 +45,7 @@ describe("cache.config", () => {
     const r1 = await cachedFn(key);
     expect(callCount).toBe(1);
     expect(r1).toEqual({ ...key, data: "fetched" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitForCached(cache, key);
     const r2 = await cachedFn(key);
     expect(callCount).toBe(1); // cache hit
     expect(r2).toEqual(r1);
@@ -97,7 +98,7 @@ describe("cache.config", () => {
     expect(r1[0]).toEqual({ ...keys[0], data: "fetched" });
     expect(r1[1]).toEqual({ ...keys[1], data: "fetched" });
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCached(cache, ...keys);
     batchCallCount = 0;
     const r2 = await cachedFn(keys);
     expect(batchCallCount).toBe(0);
