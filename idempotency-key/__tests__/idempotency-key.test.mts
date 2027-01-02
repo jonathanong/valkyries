@@ -204,8 +204,10 @@ describe("idempotency-key", () => {
   it("reservation TTL expiry allows later reservation", async () => {
     const key = `idempotency:{${rand()}}`;
     try {
-      await reserveIdempotencyKey(key, 60);
-      await expectPositiveTtlSeconds(key, 60);
+      await reserveIdempotencyKey(key, 600);
+      const ttl = await cacheValkeyClient.ttl(key);
+      expect(ttl).toBeGreaterThan(300);
+      expect(ttl).toBeLessThanOrEqual(600);
       // Expire the reservation now instead of waiting for its TTL
       await cacheValkeyClient.pexpireAt(key, 1);
 
