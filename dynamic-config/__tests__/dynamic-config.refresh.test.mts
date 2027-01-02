@@ -17,14 +17,20 @@ describe("dynamic-config.refresh", () => {
     lastRefresh: number;
   };
 
-  const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  function wrapGetFieldsMapWithDelay(config: PrivateDynamicConfig, ms: number) {
+  /** Holds each load after it has read Valkey, until `release` is called. */
+  function holdGetFieldsMap(config: PrivateDynamicConfig) {
     const originalGetFieldsMap = config.getFieldsMap;
+    const loaded = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const hold = { calls: 0, loaded: loaded.promise, release: () => released.resolve() };
     config.getFieldsMap = async () => {
-      await delay(ms);
-      return originalGetFieldsMap.call(config);
+      hold.calls += 1;
+      const result = await originalGetFieldsMap.call(config);
+      loaded.resolve();
+      await released.promise;
+      return result;
     };
+    return hold;
   }
 
   // ============================================
@@ -183,25 +189,19 @@ describe("dynamic-config.refresh", () => {
 
     await config.waitForInitialization();
 
-    const originalGetFieldsMap = (config as unknown as PrivateDynamicConfig).getFieldsMap;
-    let activeCalls = 0;
-    let maxConcurrentCalls = 0;
-    (config as unknown as PrivateDynamicConfig).getFieldsMap = async () => {
-      activeCalls += 1;
-      maxConcurrentCalls = Math.max(maxConcurrentCalls, activeCalls);
-      await delay(25);
-      const result = await originalGetFieldsMap.call(config);
-      activeCalls -= 1;
-      return result;
-    };
+    const held = holdGetFieldsMap(config as unknown as PrivateDynamicConfig);
 
     (config as unknown as PrivateDynamicConfig).lastRefresh = Date.now() - 2000;
 
-    const refreshPromise = config.refresh();
-    await delay(5);
-    await Promise.all([refreshPromise, config.refresh(), config.refresh()]);
+    const refreshes = [config.refresh()];
+    await held.loaded;
+    // Stale again, so only the running refresh can stop these
+    (config as unknown as PrivateDynamicConfig).lastRefresh = Date.now() - 2000;
+    refreshes.push(config.refresh(), config.refresh());
+    held.release();
+    await Promise.all(refreshes);
 
-    expect(maxConcurrentCalls).toBe(1);
+    expect(held.calls).toBe(1);
   });
 
   it("DynamicConfig.refresh skips fields updated by pubsub during refresh", async () => {
@@ -221,18 +221,19 @@ describe("dynamic-config.refresh", () => {
 
     await config.waitForInitialization();
 
-    wrapGetFieldsMapWithDelay(config as unknown as PrivateDynamicConfig, 25);
+    const held = holdGetFieldsMap(config as unknown as PrivateDynamicConfig);
 
     (config as unknown as PrivateDynamicConfig).lastRefresh = Date.now() - 2000;
 
     const refreshPromise = config.refresh();
-    await delay(5);
+    await held.loaded;
 
     (config as unknown as PrivateDynamicConfig).handlePubSubMessage({
       channel: `dynamic-config:${key}:name`,
       message: "from-pubsub",
     });
 
+    held.release();
     await refreshPromise;
 
     expect(config.getFields().name).toBe("from-pubsub");

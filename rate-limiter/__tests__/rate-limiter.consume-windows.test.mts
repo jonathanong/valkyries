@@ -1,9 +1,9 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { GlideClient } from "@valkey/valkey-glide";
 import { RateLimiter } from "../../rate-limiter.mts";
 import { rateLimiterValkeyClient } from "../../clients.mts";
 import { valkeyEvents } from "../../events.mts";
+import { ageEntries } from "./rate-limiter.test-helper.mts";
 
 function makeWindows(short: { ttlSeconds: number; threshold: number }, dailyThreshold: number) {
   const id = Math.random().toString(36).slice(2);
@@ -68,15 +68,17 @@ describe("RateLimiter.consumeWindows", () => {
   });
 
   it("succeeds once retryAfterMs has elapsed", async () => {
-    const windows = makeWindows({ ttlSeconds: 1, threshold: 3 }, 10);
+    const windows = makeWindows({ ttlSeconds: 60, threshold: 3 }, 10);
     try {
       await RateLimiter.consumeWindows(windows);
-      await sleep(300);
+      await ageEntries(keysOf(windows), 20_000);
       await RateLimiter.consumeWindows(windows);
       const refused = await RateLimiter.consumeWindows(windows);
       expect(refused.limited).toBe(true);
-      expect(refused.retryAfterMs).toBeLessThanOrEqual(700);
-      await sleep(refused.retryAfterMs + 20);
+      // Only the first charge must expire
+      expect(refused.retryAfterMs).toBeGreaterThan(0);
+      expect(refused.retryAfterMs).toBeLessThanOrEqual(40_000);
+      await ageEntries(keysOf(windows), refused.retryAfterMs);
       expect((await RateLimiter.consumeWindows(windows)).limited).toBe(false);
     } finally {
       await rateLimiterValkeyClient.unlink(keysOf(windows));

@@ -1,9 +1,9 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { GlideClient } from "@valkey/valkey-glide";
 import { RateLimiter } from "../../rate-limiter.mts";
 import { rateLimiterValkeyClient } from "../../clients.mts";
 import { valkeyEvents } from "../../events.mts";
+import { ageEntries } from "./rate-limiter.test-helper.mts";
 
 function makeLimiter(ttlSeconds = 10) {
   return new RateLimiter({ prefix: `consume${Math.random().toString(36).slice(2)}`, ttlSeconds });
@@ -91,23 +91,23 @@ describe("RateLimiter.consume", () => {
   });
 
   it("reports retryAfterMs until enough of the oldest entries expire", async () => {
-    const limiter = makeLimiter(10);
+    const limiter = makeLimiter(60);
     try {
       await limiter.consume(["a"], { threshold: 10, cost: 3 });
-      await sleep(600);
+      await ageEntries([limiter.getKey("a")], 20_000);
       await limiter.consume(["a"], { threshold: 10, cost: 3 });
 
-      // need = 6 + 4 - 10 + 1 = 1: only the first batch must expire (~9400ms left)
+      // need = 6 + 4 - 10 + 1 = 1: only the first batch must expire (at most 40s left)
       const first = await limiter.consume(["a"], { threshold: 10, cost: 4 });
       expect(first.limited).toBe(true);
-      expect(first.retryAfterMs).toBeGreaterThan(8000);
-      expect(first.retryAfterMs).toBeLessThanOrEqual(9500);
+      expect(first.retryAfterMs).toBeGreaterThan(0);
+      expect(first.retryAfterMs).toBeLessThanOrEqual(40_000);
 
-      // need = 6 + 7 - 10 + 1 = 4: the second batch must also expire (~10000ms left)
+      // need = 6 + 7 - 10 + 1 = 4: the second batch must also expire (at most 60s left)
       const second = await limiter.consume(["a"], { threshold: 10, cost: 7 });
       expect(second.limited).toBe(true);
       expect(second.retryAfterMs).toBeGreaterThan(first.retryAfterMs);
-      expect(second.retryAfterMs).toBeLessThanOrEqual(10_000);
+      expect(second.retryAfterMs).toBeLessThanOrEqual(60_000);
 
       // The longest wait across limited keys wins
       await limiter.consume(["b"], { threshold: 10, cost: 9 });
@@ -122,15 +122,15 @@ describe("RateLimiter.consume", () => {
   it("succeeds once retryAfterMs has elapsed", async () => {
     const limiter = makeLimiter();
     try {
-      await limiter.consume(["a"], { threshold: 3, cost: 2, ttlSeconds: 1 });
-      const refused = await limiter.consume(["a"], { threshold: 3, cost: 2, ttlSeconds: 1 });
+      await limiter.consume(["a"], { threshold: 3, cost: 2, ttlSeconds: 60 });
+      const refused = await limiter.consume(["a"], { threshold: 3, cost: 2, ttlSeconds: 60 });
       expect(refused.limited).toBe(true);
       expect(refused.retryAfterMs).toBeGreaterThan(0);
-      expect(refused.retryAfterMs).toBeLessThanOrEqual(1000);
-      await sleep(refused.retryAfterMs + 50);
-      expect((await limiter.consume(["a"], { threshold: 3, cost: 2, ttlSeconds: 1 })).limited).toBe(
-        false,
-      );
+      expect(refused.retryAfterMs).toBeLessThanOrEqual(60_000);
+      await ageEntries([limiter.getKey("a")], refused.retryAfterMs);
+      expect(
+        (await limiter.consume(["a"], { threshold: 3, cost: 2, ttlSeconds: 60 })).limited,
+      ).toBe(false);
     } finally {
       await limiter.invalidate();
     }

@@ -2,6 +2,7 @@ import { ValkeyCache } from "../../cache.mts";
 import { it, expect, describe } from "vitest";
 import { cacheValkeyClient } from "../../clients.mts";
 import { valkeyEvents } from "../../events.mts";
+import { trackRefreshes, waitForCached } from "./cache.test-helper.mts";
 
 describe("cache.stale-ttl", () => {
   async function waitFor(
@@ -45,7 +46,7 @@ describe("cache.stale-ttl", () => {
   });
 
   it("ValkeyCache cacheGetByAny refreshes stale entries in the background", async () => {
-    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 10, staleTtlAge: 0.8 });
+    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 600, staleTtlAge: 0.8 });
     const key = `test-${Math.random().toString(36).slice(2)}`;
     let callCount = 0;
     const cachedFn = cache.cacheGetByAny((id: string) => {
@@ -61,7 +62,7 @@ describe("cache.stale-ttl", () => {
     await waitFor(async () => (await cache.get(key)) !== null);
 
     const cacheKey = cache.getKey(key);
-    await cacheValkeyClient.expire(cacheKey, 1); // 1s < refresh window of 2s → stale
+    await cacheValkeyClient.expire(cacheKey, 60); // 60s < refresh window of 120s → stale
 
     const result2 = await cachedFn(key);
     expect(result2).toEqual({ id: key, version: 1 });
@@ -76,7 +77,7 @@ describe("cache.stale-ttl", () => {
     expect(refreshedValue).toEqual({ id: key, version: 2 });
 
     const ttlAfterRefresh = await cacheValkeyClient.ttl(cacheKey);
-    expect(ttlAfterRefresh).toBeGreaterThan(1);
+    expect(ttlAfterRefresh).toBeGreaterThan(60);
 
     await cache.delete(key);
   });
@@ -84,7 +85,7 @@ describe("cache.stale-ttl", () => {
   it("ValkeyCache cacheGetByAny can skip stale background refresh", async () => {
     const cache = new ValkeyCache({
       prefix: "test",
-      ttlSeconds: 10,
+      ttlSeconds: 600,
       staleTtlAge: 0.8,
       staleRefresh: false,
     });
@@ -97,7 +98,7 @@ describe("cache.stale-ttl", () => {
 
     await cachedFn(key);
     await waitFor(async () => (await cache.get(key)) !== null);
-    await cacheValkeyClient.expire(cache.getKey(key), 1);
+    await cacheValkeyClient.expire(cache.getKey(key), 60);
 
     const result = await cachedFn(key);
 
@@ -110,7 +111,7 @@ describe("cache.stale-ttl", () => {
   });
 
   it("ValkeyCache cacheGetByAny skips stale background refresh write after invalidation", async () => {
-    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 10, staleTtlAge: 0.8 });
+    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 600, staleTtlAge: 0.8 });
     const key = `test-stale-refresh-invalidated-${Math.random().toString(36).slice(2)}`;
     let releaseFetch!: (value: { id: string; version: number }) => void;
     const fetchValue = new Promise<{ id: string; version: number }>((resolveFetch) => {
@@ -131,7 +132,7 @@ describe("cache.stale-ttl", () => {
 
     await cachedFn(key);
     await waitFor(async () => (await cache.get(key)) !== null);
-    await cacheValkeyClient.expire(cache.getKey(key), 1);
+    await cacheValkeyClient.expire(cache.getKey(key), 60);
     await cachedFn(key);
     await fetchStarted;
     await cache.delete(key);
@@ -144,7 +145,7 @@ describe("cache.stale-ttl", () => {
   });
 
   it("ValkeyCache cacheGetByAnyBatch skips stale background refresh write after invalidation", async () => {
-    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 10, staleTtlAge: 0.8 });
+    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 600, staleTtlAge: 0.8 });
     const key = `test-batch-stale-refresh-invalidated-${Math.random().toString(36).slice(2)}`;
     let releaseFetch!: (values: Array<{ id: string; version: number }>) => void;
     const fetchValues = new Promise<Array<{ id: string; version: number }>>((resolveFetch) => {
@@ -167,7 +168,7 @@ describe("cache.stale-ttl", () => {
 
     await cachedFn([key]);
     await waitFor(async () => (await cache.get(key)) !== null);
-    await cacheValkeyClient.expire(cache.getKey(key), 1);
+    await cacheValkeyClient.expire(cache.getKey(key), 60);
     await cachedFn([key]);
     await fetchStarted;
     await cache.delete(key);
@@ -197,7 +198,7 @@ describe("cache.stale-ttl", () => {
     const result1 = await cachedFn(lowerKey);
     expect(callCount).toBe(1);
     expect(result1).toEqual({ id: lowerKey, data: "test" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitForCached(cache, lowerKey);
 
     // Second call with uppercase - should use cache, not call fetchFn again
     const result2 = await cachedFn(upperKey);
@@ -229,7 +230,7 @@ describe("cache.stale-ttl", () => {
     // Cache with lowercase
     await cachedFn(lowerKey);
     expect(callCount).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitForCached(cache, lowerKey);
 
     // Verify cached
     const cached1 = await cache.get(lowerKey);
@@ -262,7 +263,6 @@ describe("cache.stale-ttl", () => {
     const result = await cache.refreshById([id, slug, upperSlug], fetchById);
     expect(callCount).toBe(1);
     expect(result).toEqual({ id, value: "fresh" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(await cache.get(id)).toEqual({ id, value: "fresh" });
     expect(await cache.get(slug)).toEqual({ id, value: "fresh" });
     expect(await cache.get(upperSlug)).toEqual({ id, value: "fresh" });
@@ -302,7 +302,13 @@ describe("cache.stale-ttl", () => {
   it("ValkeyCache cacheGetByAny background refresh caches null when fetchFn returns undefined", async () => {
     // Verifies entity-deletion scenario: stale-refresh returning undefined is treated
     // as null (cached with nullTtl) rather than silently keeping the old object alive.
-    const cache = new ValkeyCache({ prefix: "test", ttlSeconds: 10, staleTtlAge: 0.8 });
+    const { refreshes, runBackgroundRefresh } = trackRefreshes();
+    const cache = new ValkeyCache({
+      prefix: "test",
+      ttlSeconds: 600,
+      staleTtlAge: 0.8,
+      runBackgroundRefresh,
+    });
     const key = `test-undef-single-${Math.random().toString(36).slice(2)}`;
     let version = 0;
 
@@ -312,28 +318,31 @@ describe("cache.stale-ttl", () => {
 
     // Populate cache with the original value
     expect(await cachedFn(key)).toEqual({ data: "original" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCached(cache, key);
 
     // Make the entry stale, then simulate entity deletion (version=1 → returns undefined)
-    await cacheValkeyClient.expire(cache.getKey(key), 1);
+    await cacheValkeyClient.expire(cache.getKey(key), 60);
     version = 1;
 
     // Second call: returns stale cached value, triggers background refresh
     await cachedFn(key);
 
     // Wait for background refresh — undefined should be written as null
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(refreshes).toHaveLength(1);
+    await Promise.all(refreshes);
     expect(await cache.get(key)).toBeNull();
 
     await cache.delete(key);
   });
 
   it("ValkeyCache cacheGetByAnyBatch does not background-refresh stale null entries", async () => {
+    const { refreshes, runBackgroundRefresh } = trackRefreshes();
     const cache = new ValkeyCache({
       prefix: "test",
-      ttlSeconds: 10,
-      nullTtlSeconds: 5,
-      staleTtlAge: 0.8, // refresh window = (1 - 0.8) * 10s = 2s
+      ttlSeconds: 600,
+      nullTtlSeconds: 300,
+      staleTtlAge: 0.8, // refresh window = (1 - 0.8) * 600s = 120s
+      runBackgroundRefresh,
     });
     const key = `test-null-stale-${Math.random().toString(36).slice(2)}`;
     let batchCallCount = 0;
@@ -350,18 +359,19 @@ describe("cache.stale-ttl", () => {
     expect(batchCallCount).toBe(1);
     expect(result1[0]).toBeNull();
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCached(cache, key);
 
     // Make the null entry stale (within staleTtlAge window)
     const cacheKey = cache.getKey(key);
-    await cacheValkeyClient.expire(cacheKey, 1); // 1s remaining ≤ 1s threshold
+    await cacheValkeyClient.expire(cacheKey, 60); // 60s remaining < 120s window
 
     // Second call — stale null served from cache, no background refresh triggered
     batchCallCount = 0;
     const result2 = await cachedFn([key]);
     expect(result2[0]).toBeNull();
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // A read starts any refresh before it returns
+    expect(refreshes).toHaveLength(0);
     expect(batchCallCount).toBe(0); // null entries are never proactively refreshed
 
     await cache.delete(key);

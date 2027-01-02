@@ -21,14 +21,14 @@ function uniqueKey(label: string) {
   return `bg-${label}-${Math.random().toString(36).slice(2)}`;
 }
 
-// ttlSeconds 10 with staleTtlAge 0.8 gives a 2s refresh window, so a 1s TTL is stale
+// ttlSeconds 600 with staleTtlAge 0.8 gives a 120s refresh window, so a 60s TTL is stale
 function makeCache(runBackgroundRefresh?: (refresh: () => Promise<void>) => Promise<void>) {
-  return new ValkeyCache({ prefix: "bg", ttlSeconds: 10, staleTtlAge: 0.8, runBackgroundRefresh });
+  return new ValkeyCache({ prefix: "bg", ttlSeconds: 600, staleTtlAge: 0.8, runBackgroundRefresh });
 }
 
 async function seedStale(cache: ValkeyCache, key: string) {
   await cache.set(key, { id: key, version: 1 });
-  await cacheValkeyClient.expire(cache.getKey(key), 1);
+  await cacheValkeyClient.expire(cache.getKey(key), 60);
 }
 
 function captureErrors() {

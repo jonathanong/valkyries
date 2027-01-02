@@ -204,8 +204,10 @@ describe("idempotency-key", () => {
   it("reservation TTL expiry allows later reservation", async () => {
     const key = `idempotency:{${rand()}}`;
     try {
-      await reserveIdempotencyKey(key, 1);
-      await waitFor(async () => (await cacheValkeyClient.get(key)) === null, 2_500);
+      await reserveIdempotencyKey(key, 60);
+      await expectPositiveTtlSeconds(key, 60);
+      // Expire the reservation now instead of waiting for its TTL
+      await cacheValkeyClient.pexpireAt(key, 1);
 
       const reservation = await reserveIdempotencyKey(key, 60);
       expect(reservation.state).toBe("reserved");
@@ -323,16 +325,4 @@ async function expectPositiveTtlSeconds(key: string, maxSeconds: number): Promis
   const ttl = Number(await cacheValkeyClient.ttl(key));
   expect(ttl).toBeGreaterThan(0);
   expect(ttl).toBeLessThanOrEqual(maxSeconds);
-}
-
-async function waitFor(
-  condition: () => boolean | Promise<boolean>,
-  timeoutMs: number,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("condition timed out");
 }
